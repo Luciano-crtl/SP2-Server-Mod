@@ -33,6 +33,7 @@ namespace SP2ServerMod
         // What a player with the mod sees (phase F5).
         internal static ConfigEntry<bool> HudEnabled;
         internal static ConfigEntry<bool> SpawnMarkersEnabled;
+        internal static ConfigEntry<bool> EnemyTint;
 
         // Spectator mode (phase F6).
         internal static ConfigEntry<bool> SpectatorEnabled;
@@ -74,6 +75,8 @@ namespace SP2ServerMod
                 "Shows the state of the match (time, lives, kills, who is alive, the score of the teams) in bars on the left of the flight screen. Only you see it, and only with the mod.");
             SpawnMarkersEnabled = Config.Bind("Display", "SpawnMarkers", true,
                 "Before a match starts, marks the spawns of your team in the world, with the distance. Only you see it, and only with the mod.");
+            EnemyTint = Config.Bind("Display", "EnemyTint", true,
+                "In a team match of the mod, the players of the other team get the game's red enemy marker instead of the blue one. Only you see it, and only with the mod.");
 
             SpectatorEnabled = Config.Bind("Spectator", "Enabled", true,
                 "When you are out of lives in a match of the mod, the camera follows the players who are still alive (the game's impact camera on their cockpit). Only you, and only with the mod.");
