@@ -55,11 +55,420 @@ internal static class Program
     }
 
     private static Type T(string name) { return mod.GetType("SP2ServerMod." + name); }
-    private static object Get(object o, string prop) { return o.GetType().GetField(prop).GetValue(o); }
+    private static object Get(object o, string prop)
+    {
+        FieldInfo field = o.GetType().GetField(prop);
+        return field != null ? field.GetValue(o) : o.GetType().GetProperty(prop).GetValue(o);
+    }
     private static void Set(object o, string prop, object value) { o.GetType().GetField(prop).SetValue(o, value); }
     private static object Call(Type t, string name, params object[] args)
     {
         return t.GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, args);
+    }
+
+    // The geometry of the map's view (MapView/MapMath.cs): no part of the game in it.
+    private static void MapGeometry()
+    {
+        Type type = T("MapView.MapViewState");
+        const float w = 1600f, h = 900f;
+        Func<float, float, object> make = (pitch, heading) =>
+        {
+            object made = Activator.CreateInstance(type);
+            Set(made, "Center", new Vector3(8000f, 20f, -30000f));
+            Set(made, "HalfHeight", 450f);
+            Set(made, "Pitch", pitch);
+            Set(made, "Heading", heading);
+            return made;
+        };
+        Func<object, Vector3, Vector2> toScreen = (v, p) => (Vector2)type.GetMethod("WorldToScreen").Invoke(v, new object[] { p, w, h });
+        Func<object, Vector2, Vector3> toPlane = (v, p) => (Vector3)type.GetMethod("ScreenToPlane").Invoke(v, new object[] { p, w, h });
+        Func<Vector3, Vector3, bool> near = (a, b) => (a - b).magnitude < 0.05f;
+        Func<Vector2, Vector2, bool> near2 = (a, b) => (a - b).magnitude < 0.05f;
+
+        object top = make(90f, 0f);
+        Vector3 center = (Vector3)Get(top, "Center");
+        Check("the centre is in the middle of the screen", near2(toScreen(top, center), new Vector2(800f, 450f)));
+        Check("top view, north up: 100 m north is 100 px up (1 m per pixel)", near2(toScreen(top, center + new Vector3(0f, 0f, 100f)), new Vector2(800f, 550f)));
+        Check("top view: east is to the right", near2(toScreen(top, center + new Vector3(100f, 0f, 0f)), new Vector2(900f, 450f)));
+        Check("top view: height does not move a point", near2(toScreen(top, center + new Vector3(0f, 500f, 0f)), new Vector2(800f, 450f)));
+
+        foreach (float pitch in new[] { 90f, 45f })
+            foreach (float heading in new[] { 0f, 45f, 90f, 225f })
+            {
+                object v = make(pitch, heading);
+                Vector3 there = center + new Vector3(123f, 0f, -77f);
+                Check("pitch " + pitch + ", heading " + heading + ": world to screen and back", near(toPlane(v, toScreen(v, there)), there));
+            }
+
+        object iso = make(45f, 0f);
+        Check("isometric: a higher point is drawn higher on the screen", toScreen(iso, center + new Vector3(0f, 100f, 0f)).y > 500f);
+        Check("isometric: the ground is foreshortened", Mathf.Abs(toScreen(iso, center + new Vector3(0f, 0f, 100f)).y - 520.71f) < 0.1f);
+
+        object turned = make(90f, 90f);
+        Check("turned 90: east is up", near2(toScreen(turned, center + new Vector3(100f, 0f, 0f)), new Vector2(800f, 550f)));
+
+        foreach (float pitch in new[] { 90f, 45f })
+        {
+            object v = make(pitch, 45f);
+            Vector2 from = new Vector2(300f, 200f), to = new Vector2(420f, 260f);
+            Vector3 held = toPlane(v, from);
+            type.GetMethod("Pan").Invoke(v, new object[] { from, to, w, h });
+            Check("pitch " + pitch + ": dragging keeps the ground under the mouse", near2(toScreen(v, held), to));
+
+            Vector2 cursor = new Vector2(1200f, 700f);
+            Vector3 anchor = toPlane(v, cursor);
+            type.GetMethod("Zoom").Invoke(v, new object[] { cursor, w, h, 0.8f });
+            Check("pitch " + pitch + ": zooming keeps the ground under the mouse", near2(toScreen(v, anchor), cursor) && Mathf.Abs((float)Get(v, "HalfHeight") - 360f) < 0.01f);
+        }
+
+        object limits = make(90f, 0f);
+        type.GetMethod("Zoom").Invoke(limits, new object[] { new Vector2(10f, 10f), w, h, 0.0001f });
+        Check("the zoom stops at its closest", Mathf.Abs((float)Get(limits, "HalfHeight") - 50f) < 0.01f);
+        type.GetMethod("Keep").Invoke(limits, new object[] { 0f, 100f, 0f, 100f });
+        Vector3 kept = (Vector3)Get(limits, "Center");
+        Check("the view stays inside the world", kept.x == 100f && kept.z == 0f);
+
+        Check("heading to the east is 90", Mathf.Abs((float)Call(type, "HeadingFrom", center, center + new Vector3(10f, 0f, 0f)) - 90f) < 0.01f);
+        Check("heading to the west is 270", Mathf.Abs((float)Call(type, "HeadingFrom", center, center + new Vector3(-10f, 0f, 0f)) - 270f) < 0.01f);
+
+        // The middle button and the compass.
+        Action<object, float, float> drag = (v, across, up) => type.GetMethod("Rotate").Invoke(v, new object[] { across, up, 0.5f });
+        object spin = make(90f, 0f);
+        drag(spin, 20f, 0f);
+        Check("a drag across turns the map", (float)Get(spin, "Heading") == 10f && (float)Get(spin, "Pitch") == 90f);
+        drag(spin, -40f, 0f);
+        Check("the heading stays between 0 and 360", (float)Get(spin, "Heading") == 350f);
+        drag(spin, 0f, 60f);
+        Check("a drag up tilts the view", (float)Get(spin, "Pitch") == 60f);
+        drag(spin, 0f, 1000f);
+        Check("the view tilts no lower than 30 degrees", (float)Get(spin, "Pitch") == 30f);
+        drag(spin, 0f, -1000f);
+        Check("and back no further than straight down", (float)Get(spin, "Pitch") == 90f);
+        object almost = make(87.5f, 358f);
+        type.GetMethod("Settle").Invoke(almost, null);
+        Check("almost straight down and almost north settle there", (float)Get(almost, "Pitch") == 90f && (float)Get(almost, "Heading") == 0f);
+        object apart = make(70f, 20f);
+        type.GetMethod("Settle").Invoke(apart, null);
+        Check("anything else is left as it is", (float)Get(apart, "Pitch") == 70f && (float)Get(apart, "Heading") == 20f);
+
+        Func<object, float, Vector2> at = (v, bearing) => (Vector2)type.GetMethod("CompassPoint").Invoke(v, new object[] { new Vector2(100f, 100f), 50f, bearing });
+        Check("north up: N is above the compass, E to its right", near2(at(make(90f, 0f), 0f), new Vector2(100f, 150f)) && near2(at(make(90f, 0f), 90f), new Vector2(150f, 100f)));
+        Check("facing east: E is above, N to the left", near2(at(make(90f, 90f), 90f), new Vector2(100f, 150f)) && near2(at(make(90f, 90f), 0f), new Vector2(50f, 100f)));
+        object east = make(90f, 90f);
+        Vector2 northward = toScreen(east, center + new Vector3(0f, 0f, 100f)) - toScreen(east, center);
+        Check("the compass agrees with the map", (northward.normalized - (at(east, 0f) - new Vector2(100f, 100f)).normalized).magnitude < 0.01f);
+    }
+
+    private static IList Fighters(object team)
+    {
+        return ListOf(team, "fighter");
+    }
+
+    private static IList ListOf(object team, string type)
+    {
+        return (IList)team.GetType().GetMethod("CraftsFor").Invoke(team, new object[] { type });
+    }
+
+    private static XElement ActivityOf(Type matchType, object match)
+    {
+        return (XElement)T("MatchRegistry").GetMethod("BuildActivityXml", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null,
+            new object[] { Clone0(matchType, match) });
+    }
+
+    private static IList Library() => (IList)T("SpawnTypes").GetProperty("All").GetValue(null);
+    private static string[] LibraryIds() => Library().Cast<object>().Select(t => (string)Get(t, "Id")).ToArray();
+    private static object Domain(string name) => Enum.Parse(T("SpawnDomain"), name);
+
+    // The spawn types: a list of crafts for each type and team, a type on each spawn, the organizer's own list and the spawn a player is sent to.
+    private static void SpawnTypeTests(Type matchType, Type store, Type craftList, Func<string, string, string, string, object> choice, object withCrafts)
+    {
+        Console.WriteLine("---- spawn types");
+        Type types = T("SpawnTypes");
+        Call(types, "Reset");
+        Check("four types to start with: fighter, bomber, ship, land", LibraryIds().SequenceEqual(new[] { "fighter", "bomber", "ship", "land" }));
+        Check("'aircraft' means fighter, ids are cleaned, nothing is nothing",
+            (string)Call(types, "Parse", "Aircraft") == "fighter" && (string)Call(types, "Parse", " My Jet!<x> ") == "my-jetx" && (string)Call(types, "Parse", (string)null) == "");
+
+        object match = Clone0(matchType, withCrafts);
+        Set(match, "Id", "types");
+        Set(match, "SourceFile", null);
+        object team = matchType.GetMethod("Team").Invoke(match, new object[] { 1 });
+        Func<object, string, object, bool> add = (t, type, craft) => (bool)t.GetType().GetMethod("Add").Invoke(t, new object[] { type, craft });
+        Check("each type has its own list", add(team, "bomber", choice("b17.xml", "BOMB", "", "B-17")) && add(team, "ship", choice("boat.xml", "", "", "Boat")) &&
+                                            ListOf(team, "fighter").Count == 3 && ListOf(team, "bomber").Count == 1 && ListOf(team, "ship").Count == 1 &&
+                                            ListOf(team, "land").Count == 0);
+        Check("the added craft knows its type", (string)Get(ListOf(team, "bomber")[0], "TypeId") == "bomber");
+        Set(((IList)Get(team, "Spawns"))[1], "TypeId", "bomber");
+
+        Set(((IList)Get(team, "Spawns"))[1], "AboveSea", true);
+        Check("Save with spawn types", (bool)Call(store, "Save", match));
+        object back = Call(store, "Load", (string)Get(match, "SourceFile"));
+        object backTeam = matchType.GetMethod("Team").Invoke(back, new object[] { 1 });
+        Func<object, int, string> spawnType = (t, i) => (string)Get(((IList)Get(t, "Spawns"))[i], "TypeId");
+        Check("lists and spawn types survive the file",
+            ListOf(backTeam, "fighter").Count == 3 && ListOf(backTeam, "bomber").Count == 1 && ListOf(backTeam, "ship").Count == 1 &&
+            spawnType(backTeam, 0) == "fighter" && spawnType(backTeam, 1) == "bomber");
+        Check("the same XML after the round trip", XNode.DeepEquals((XElement)Call(store, "ToXml", match), (XElement)Call(store, "ToXml", back)));
+        Check("ASL is kept in the file, AGL is the default", (bool)Get(((IList)Get(backTeam, "Spawns"))[1], "AboveSea") && !(bool)Get(((IList)Get(backTeam, "Spawns"))[0], "AboveSea"));
+        XElement written = (XElement)Call(store, "ToXml", back);
+        Check("the file says what the types it uses are",
+            written.Element("Types").Elements("Type").Select(e => (string)e.Attribute("id")).OrderBy(x => x).SequenceEqual(new[] { "bomber", "fighter", "ship" }));
+        object cloned = matchType.GetMethod("Clone").Invoke(back, null);
+        object clonedTeam = matchType.GetMethod("Team").Invoke(cloned, new object[] { 1 });
+        Check("a copy of the match keeps lists and spawn types", ListOf(clonedTeam, "bomber").Count == 1 && spawnType(clonedTeam, 1) == "bomber");
+
+        XElement activity = ActivityOf(matchType, back);
+        var crafts = activity.Element("Data").Elements("Craft").Where(e => (string)e.Attribute("team") == "1").ToList();
+        Check("every list goes into the match, with its type", crafts.Count == 5 && crafts.Count(e => (string)e.Attribute("type") == "bomber") == 1 &&
+                                                               crafts.Count(e => (string)e.Attribute("type") == "ship") == 1);
+        Check("the organizer's types go into the match", activity.Element("Data").Elements("SpawnType").Count() == 4);
+        NetworkedActivityData data = NetworkedActivityData.LoadFromXml(activity);
+        Check("the game's parser takes spawns and crafts with types", data != null);
+        IList read = (IList)Call(craftList, "Read", data.XmlData, 1);
+        Check("Read gives the crafts back with their types", read.Count == 5 && read.Cast<object>().Count(c => (string)Get(c, "TypeId") == "bomber") == 1);
+
+        IList places = (IList)Call(T("TypedSpawns"), "PlaceTypes", data.XmlData, "Team1");
+        Check("the type of each spawn, in the game's order", places.Count == ((IList)Get(backTeam, "Spawns")).Count && (string)places[0] == "fighter" && (string)places[1] == "bomber");
+        var startPlaces = data.XmlData.Elements("StartLocations").Where(g => (string)g.Attribute("teamId") == "Team1").Elements()
+            .Select(x => new StartLocationData(x, StartLocationType.Temp)).ToList();
+        Check("the game reads the same number of start places", startPlaces.Count == places.Count);
+
+        // The same file in two types of one team counts twice; a full list does not take more.
+        XElement many = new XElement("Data");
+        for (int i = 0; i < 10; i++) many.Add(new XElement("Craft", new XAttribute("team", "1"), new XAttribute("file", "f" + i + ".xml")));
+        many.Add(new XElement("Craft", new XAttribute("team", "1"), new XAttribute("file", "f0.xml"), new XAttribute("type", "ship")));
+        many.Add(new XElement("Craft", new XAttribute("team", "1"), new XAttribute("file", "f0.xml"), new XAttribute("type", "ship")));
+        Check("at most 8 of each type, once per file and type", ((IList)Call(craftList, "Read", many, 1)).Count == 9);
+
+        List<string> errors = new List<string>(), warnings = new List<string>();
+        matchType.GetMethod("Validate").Invoke(back, new object[] { errors, warnings });
+        Check("a warning for vehicles of a type with no spawn (ship)", warnings.Any(w => w.Contains("Ship") && w.Contains("team 1")));
+        Check("no warning for a type that has a spawn (bomber)", !warnings.Any(w => w.Contains("Bomber")));
+
+        // Which spawn a player is sent to.
+        Type math = T("SpawnMath");
+        List<string> order = new List<string> { "fighter", "ship", "bomber", "ship", "fighter" };
+        Func<string, int, int> pick = (type, turn) => (int)Call(math, "PickSpawn", order, type, turn);
+        Check("the spawns of a type take turns", pick("ship", 0) == 1 && pick("ship", 1) == 3 && pick("ship", 2) == 1 && pick("fighter", 1) == 4 && pick("bomber", 7) == 2);
+        Check("no spawn of the type: none", pick("land", 0) == -1);
+
+        string oldPath = Path.Combine(work2, "old-types.xml");
+        File.WriteAllText(oldPath, "<Match id=\"old\"><Team id=\"1\" type=\"ship\"><Craft file=\"a.xml\"/><Craft file=\"c.xml\" type=\"aircraft\"/><Spawn position=\"1,2,3\"/></Team></Match>");
+        object old = matchType.GetMethod("Team").Invoke(Call(store, "Load", oldPath), new object[] { 1 });
+        Check("an older file is read: everything fighter", ListOf(old, "fighter").Count == 2 && spawnType(old, 0) == "fighter");
+
+        OwnTypes(matchType, store, types, choice);
+    }
+
+    // Making, changing and deleting types; the file they are kept in; a match that brings types with it.
+    private static void OwnTypes(Type matchType, Type store, Type types, Func<string, string, string, string, object> choice)
+    {
+        Console.WriteLine("---- the organizer's own types");
+        Call(types, "Reset");
+        object heli = Call(types, "Add", "Attack [Helicopter]", "helicopter", Domain("Air"));
+        Check("a new type gets a clean name and an id from it", (string)Get(heli, "Id") == "attack-helicopter" && (string)Get(heli, "Name") == "Attack Helicopter");
+        object again = Call(types, "Add", "Attack Helicopter", "star", Domain("Air"));
+        Check("the same name gets another id", (string)Get(again, "Id") == "attack-helicopter2");
+        while (Library().Count < 12) Call(types, "Add", "More", "star", Domain("Air"));
+        Check("no more than 12 types", Call(types, "Add", "One too many", "star", Domain("Air")) == null);
+        foreach (string id in LibraryIds().Skip(1).ToArray()) Call(types, "Remove", id);
+        Check("any type can be deleted, but not the last", !(bool)Call(types, "Remove", "fighter") && LibraryIds().SequenceEqual(new[] { "fighter" }));
+
+        // The file.
+        Call(types, "Reset");
+        Call(types, "Remove", "fighter");
+        Call(types, "Add", "Tank destroyer", "file:td.png", Domain("Ground"));
+        string path = Path.Combine(work2, "types", "spawntypes.xml");
+        Call(types, "Save", path);
+        Call(types, "Reset");
+        Check("the list is read back from its file", Call(types, "Load", path) == null && LibraryIds().SequenceEqual(new[] { "bomber", "ship", "land", "tank-destroyer" }));
+        object mine = Library()[3];
+        Check("with icon and where it moves", (string)Get(mine, "Icon") == "file:td.png" && Get(mine, "Domain").Equals(Domain("Ground")));
+        Check("with fighter deleted, a file without types means the first one", (string)types.GetProperty("Fallback").GetValue(null) == "bomber");
+        File.WriteAllText(path, "<SpawnTypes><Type");
+        string problem = (string)Call(types, "Load", path);
+        Check("a broken file is kept aside and the four come back", problem != null && !File.Exists(path) && Library().Count == 4 &&
+              Directory.GetFiles(Path.GetDirectoryName(path), "spawntypes.xml.broken-*").Length == 1);
+        Check("no file: the four, and nothing to say", Call(types, "Load", path) == null && Library().Count == 4);
+
+        // A match file from another computer.
+        string foreign = Path.Combine(work2, "foreign.xml");
+        File.WriteAllText(foreign, "<Match id=\"foreign\"><Types><Type id=\"heli\" name=\"Helicopter\" icon=\"helicopter\" domain=\"air\"/></Types>" +
+                                   "<Team id=\"1\"><Craft file=\"h.xml\" type=\"heli\"/><Spawn position=\"1,2,3\" type=\"heli\"/><Spawn position=\"50,2,3\" type=\"ghost\"/></Team></Match>");
+        object brought = Call(store, "Load", foreign);
+        Check("a match brings the types this computer does not have", LibraryIds().Contains("heli") && LibraryIds().Contains("ghost") &&
+              (string)Get(Call(types, "Find", "heli"), "Name") == "Helicopter" && (string)Get(Call(types, "Find", "ghost"), "Name") == "ghost");
+        XElement data = ActivityOf(matchType, brought).Element("Data");
+        Call(types, "Reset");
+        Check("a player reads the organizer's names from the match", (string)Get(Call(types, "In", data, "heli"), "Name") == "Helicopter" &&
+              (string)Get(Call(types, "In", data, "heli"), "Icon") == "helicopter" && (string)Get(Call(types, "In", data, "nothing"), "Name") == "nothing");
+
+        // Deleting a type that matches use.
+        Type editing = T("MatchEditing");
+        Type registry = T("MatchRegistry");
+        object used = Activator.CreateInstance(matchType);
+        Set(used, "Id", "usesbomber");
+        Set(used, "Name", "Uses bomber");
+        object team = matchType.GetMethod("GetOrAddTeam").Invoke(used, new object[] { 1 });
+        Type spawnClass = T("SpawnPoint");
+        foreach (string type in new[] { "bomber", "ship", "bomber" })
+        {
+            object spawn = Activator.CreateInstance(spawnClass);
+            Set(spawn, "Position", new Vector3(100f * ((IList)Get(team, "Spawns")).Count, 5f, 0f));
+            Set(spawn, "TypeId", type);
+            ((IList)Get(team, "Spawns")).Add(spawn);
+        }
+        team.GetType().GetMethod("Add").Invoke(team, new object[] { "bomber", choice("b17.xml", "", "", "B-17") });
+        Call(registry, "Add", used);
+        object[] use = { "bomber", 0, 0, 0 };
+        editing.GetMethod("TypeUse").Invoke(null, use);
+        Check("the question before deleting counts what uses the type", (int)use[1] == 2 && (int)use[2] == 1 && (int)use[3] == 1);
+        Call(editing, "DeleteType", "bomber");
+        var spawnTypes = ((IList)Get(team, "Spawns")).Cast<object>().Select(sp => (string)Get(sp, "TypeId")).ToArray();
+        Check("its spawns stay, as the first type left; its vehicles leave the lists",
+              spawnTypes.SequenceEqual(new[] { "fighter", "ship", "fighter" }) && ListOf(team, "bomber").Count == 0 && !LibraryIds().Contains("bomber"));
+        XElement saved = XDocument.Load((string)Get(used, "SourceFile")).Root;
+        Check("the match's file is written without it", !saved.Descendants().Attributes().Any(a => a.Value == "bomber"));
+        Check("so is the types' file", !File.ReadAllText(Path.Combine((string)store.GetProperty("Folder").GetValue(null), "spawntypes.xml")).Contains("bomber"));
+        Call(registry, "Remove", used);
+        Call(types, "Reset");
+    }
+
+    private static string work2;
+
+    // The icons of the spawn types and the compass: pictures written next to the test so they can be looked at.
+    private static void Icons(string folder)
+    {
+        Console.WriteLine("---- spawn type icons and compass");
+        Type shapes = T("KindShapes");
+        string[] names = (string[])shapes.GetField("BuiltIn").GetValue(null);
+        const int size = 64, gap = 8, perRow = 5;
+        int rows = (names.Length + perRow - 1) / perRow;
+        int width = perRow * (size + gap) + gap, height = rows * (size + gap) + gap;
+        byte[] pixels = Blank(width, height);
+
+        for (int n = 0; n < names.Length; n++)
+        {
+            float total = 0f, mirrored = 0f;
+            for (int j = 0; j < size; j++)
+                for (int i = 0; i < size; i++)
+                {
+                    float c = (float)Call(shapes, "Coverage", names[n], i, j, size);
+                    float m = (float)Call(shapes, "Coverage", names[n], size - 1 - i, j, size);
+                    total += c;
+                    mirrored += Mathf.Abs(c - m);
+                    int left = gap + (n % perRow) * (size + gap), top = gap + (n / perRow) * (size + gap);
+                    Paint(pixels, width, left + i, top + size - 1 - j, new Color(1f, 1f, 1f, c));
+                }
+            float share = total / (size * size);
+            Check(names[n] + " covers a fair part of its picture (" + (share * 100).ToString("0") + "%)", share > 0.1f && share < 0.62f);
+            if (names[n] == "fighter" || names[n] == "bomber" || names[n] == "rocket" || names[n] == "anchor" || names[n] == "star")
+                Check(names[n] + " is the same left and right", mirrored / (size * size) < 0.005f);
+        }
+        SaveBmp(Path.Combine(folder, "icons.bmp"), pixels, width, height);
+
+        Type rose = T("MapView.CompassRose");
+        const int big = 256;
+        byte[] disc = Blank(big, big);
+        for (int j = 0; j < big; j++)
+            for (int i = 0; i < big; i++)
+                Paint(disc, big, i, big - 1 - j, (Color)Call(rose, "Pixel", i, j, big));
+        SaveBmp(Path.Combine(folder, "compass.bmp"), disc, big, big);
+
+        Func<float, float, Color> at = (x, y) => (Color)Call(rose, "At", x, y);
+        Check("the compass is a disc: nothing outside it", at(0.95f, 0.95f).a == 0f && at(0f, 0.5f).a > 0.9f);
+        Check("north's point is red on both sides, dark and light", at(-0.03f, 0.4f).r > 0.4f && at(-0.03f, 0.4f).g < 0.2f && at(0.03f, 0.4f).r > at(-0.03f, 0.4f).r);
+        Check("the east point has a dark and a light side", at(0.4f, 0.03f).r < 0.3f != at(0.4f, -0.03f).r < 0.3f);
+        Check("the cardinal points are longer than the others", at(0f, -0.6f) != at(0.42f, 0.42f) && at(0.28f, 0.29f) != at(0.45f, 0.45f));
+    }
+
+    private static byte[] Blank(int width, int height)
+    {
+        byte[] pixels = new byte[width * height * 3];
+        for (int p = 0; p < pixels.Length; p += 3) { pixels[p] = 150; pixels[p + 1] = 80; pixels[p + 2] = 30; }   // BGR: a dark blue
+        return pixels;
+    }
+
+    // A colour over the pixel x, y (from the top left).
+    private static void Paint(byte[] pixels, int width, int x, int y, Color color)
+    {
+        int at = (y * width + x) * 3;
+        pixels[at] = (byte)(pixels[at] + (color.b * 255f - pixels[at]) * color.a);
+        pixels[at + 1] = (byte)(pixels[at + 1] + (color.g * 255f - pixels[at + 1]) * color.a);
+        pixels[at + 2] = (byte)(pixels[at + 2] + (color.r * 255f - pixels[at + 2]) * color.a);
+    }
+
+    // A 24 bit BMP; its rows go bottom-up.
+    private static void SaveBmp(string path, byte[] pixels, int width, int height)
+    {
+        int stride = (width * 3 + 3) & ~3;
+        using (BinaryWriter w = new BinaryWriter(File.Create(path)))
+        {
+            w.Write((byte)'B'); w.Write((byte)'M'); w.Write(54 + stride * height); w.Write(0); w.Write(54);
+            w.Write(40); w.Write(width); w.Write(height); w.Write((short)1); w.Write((short)24); w.Write(0); w.Write(stride * height);
+            w.Write(2835); w.Write(2835); w.Write(0); w.Write(0);
+            for (int row = height - 1; row >= 0; row--)
+            {
+                w.Write(pixels, row * width * 3, width * 3);
+                for (int pad = width * 3; pad < stride; pad++) w.Write((byte)0);
+            }
+        }
+    }
+
+    // Spawn heights over land and over water (Match/SpawnMath.cs).
+    private static void SpawnHeights(Type spawnType)
+    {
+        Console.WriteLine("---- spawn heights");
+        Type math = T("SpawnMath");
+        object spawn = Activator.CreateInstance(spawnType);
+        Set(spawn, "Position", new Vector3(100f, 0f, 200f));
+        Func<float> y = () => ((Vector3)Get(spawn, "Position")).y;
+
+        Call(math, "SetHeight", spawn, 0f, 25f, 0f);
+        Check("height 0 on land: on the ground, a meter above it", (bool)Get(spawn, "OnGround") && Mathf.Approximately(y(), 26f) &&
+                                                                   (float)Call(math, "HeightOf", spawn, 25f, 0f) == 0f);
+        Call(math, "SetHeight", spawn, 0f, -40f, 0f);
+        Check("height 0 over water: floats just above the sea, not put on the sea floor", !(bool)Get(spawn, "OnGround") && Mathf.Approximately(y(), 0.5f) &&
+                                                                                          (float)Call(math, "HeightOf", spawn, -40f, 0f) == 0f);
+        Call(math, "SetHeight", spawn, 500f, 25f, 0f);
+        Check("500 m over land", !(bool)Get(spawn, "OnGround") && Mathf.Approximately(y(), 525f) && Mathf.Approximately((float)Call(math, "HeightOf", spawn, 25f, 0f), 500f));
+        Call(math, "SetHeight", spawn, 500f, -40f, 0f);
+        Check("500 m over the sea counts from the water", Mathf.Approximately(y(), 500f));
+        Call(math, "SetHeight", spawn, 99999f, 25f, 0f);
+        Check("the height has a limit", Mathf.Approximately(y(), 25f + 3000f));
+        Check("x and z do not change", ((Vector3)Get(spawn, "Position")).x == 100f && ((Vector3)Get(spawn, "Position")).z == 200f);
+
+        object ship = Domain("Water"), aircraft = Domain("Air");
+        Check("a velocity arrow starts slow for a boat and fast for an aircraft in the air",
+            (float)Call(math, "FirstSpeed", ship, 0f) < (float)Call(math, "FirstSpeed", aircraft, 0f) &&
+            (float)Call(math, "FirstSpeed", aircraft, 0f) < (float)Call(math, "FirstSpeed", aircraft, 500f));
+
+        Call(math, "SetAltitude", spawn, 800f, 250f, 0f);
+        Check("800 m ASL over 250 m of ground: in the air at 800", !(bool)Get(spawn, "OnGround") && Mathf.Approximately(y(), 800f) &&
+                                                                    Mathf.Approximately((float)Call(math, "AltitudeOf", spawn, 0f), 800f));
+        Call(math, "SetAltitude", spawn, 800f, -40f, 100f);
+        Check("ASL counts from the sea level", Mathf.Approximately(y(), 900f));
+        Call(math, "SetAltitude", spawn, 100f, 250f, 0f);
+        Check("an altitude below the ground puts the spawn on it", (bool)Get(spawn, "OnGround") && Mathf.Approximately(y(), 251f));
+        Call(math, "SetAltitude", spawn, 0f, -40f, 0f);
+        Check("altitude 0 over water floats on it", !(bool)Get(spawn, "OnGround") && Mathf.Approximately(y(), 0.5f));
+        Call(math, "SetAltitude", spawn, 99999f, 25f, 0f);
+        Check("the altitude has a limit", Mathf.Approximately(y(), 5000f));
+    }
+
+    // The windows' layouts are XML written in the mod: each must parse and name a window class that exists.
+    private static void WindowLayouts()
+    {
+        Console.WriteLine("---- window layouts");
+        Type panel = T("UI.ServerPanel");
+        Type window = T("UI.ModDialogScript");
+        foreach (string name in new[] { "Panel", "Editor", "MapBar", "MapTypes", "MapStatus", "MapMenu" })
+        {
+            XElement layout = (XElement)Call(panel, "BuildLayout", "Mods/SP2ServerMod/" + name);
+            XElement instance = layout != null ? layout.Descendants("Instance").FirstOrDefault() : null;
+            Type script = instance != null ? mod.GetType((string)instance.Attribute("script")) : null;
+            Check("layout " + name + " opens a window of the mod", script != null && window.IsAssignableFrom(script));
+        }
     }
 
     private static int Main(string[] args)
@@ -69,7 +478,7 @@ internal static class Program
         string configPath = work;
 
         mod = Assembly.Load("SP2ServerMod");
-        foreach (string dll in new[] { "Jundroo.Packages.dll", "Jundroo.Common.dll", "FishNet.Runtime.dll" })
+        foreach (string dll in new[] { "Jundroo.Packages.dll", "Jundroo.Common.dll", "FishNet.Runtime.dll", "WaveHarmonic.Crest.dll" })
             Assembly.LoadFrom(Path.Combine(@"C:\Program Files (x86)\Steam\steamapps\common\SimplePlanes 2\SimplePlanes 2_Data\Managed", dll));
 
         // The plugin's logger, and BepInEx's config folder, which MatchStore.Folder reads.
@@ -250,8 +659,8 @@ internal static class Program
         object multi = Clone0(matchType, back);
         Set(multi, "Id", "multi");
         Set(multi, "SourceFile", null);
-        IList crafts1 = (IList)Get(team1Of(multi), "Crafts");
-        IList crafts2 = (IList)Get(team2Of(multi), "Crafts");
+        IList crafts1 = Fighters(team1Of(multi));
+        IList crafts2 = Fighters(team2Of(multi));
         Check("a team starts with no crafts", crafts1.Count == 0 && !(bool)team1Of(multi).GetType().GetProperty("HasCraft").GetValue(team1Of(multi)));
         Check("Upsert adds three crafts", (bool)Call(craftList, "Upsert", crafts1, choice("tank-a.xml", hashA, "", "Tank A")) &&
                                           (bool)Call(craftList, "Upsert", crafts1, choice("site-AbC123xyz.xml", hashB, "AbC123xyz", "Heavy Tank")) &&
@@ -270,7 +679,7 @@ internal static class Program
         Console.WriteLine("---- saving and reading the list");
         Check("Save with crafts", (bool)Call(store, "Save", multi));
         object reread = Call(store, "Load", (string)Get(multi, "SourceFile"));
-        IList r1 = (IList)Get(team1Of(reread), "Crafts"), r2 = (IList)Get(team2Of(reread), "Crafts");
+        IList r1 = Fighters(team1Of(reread)), r2 = Fighters(team2Of(reread));
         Check("three crafts of team 1 survive the file, in order, with every field",
             r1.Count == 3 && (string)Get(r1[0], "File") == "tank-a.xml" && (string)Get(r1[0], "Hash") == hashA && (string)Get(r1[0], "Label") == "Tank A" &&
             (string)Get(r1[1], "File") == "site-AbC123xyz.xml" && (string)Get(r1[1], "Site") == "AbC123xyz" && (string)Get(r1[1], "Label") == "Heavy Tank" &&
@@ -278,23 +687,23 @@ internal static class Program
         Check("team 2 has its one craft", r2.Count == 1 && (string)Get(r2[0], "File") == "tank-b.xml");
         Check("the same XML after the round trip", XNode.DeepEquals((XElement)Call(store, "ToXml", multi), (XElement)Call(store, "ToXml", reread)));
         Console.WriteLine(File.ReadAllText((string)Get(multi, "SourceFile")).Split('\n').Length + " lines in the file");
-        Check("the old team without crafts stays without", ((IList)Get(team1Of(back), "Crafts")).Count == 0);
+        Check("the old team without crafts stays without", (Fighters(team1Of(back))).Count == 0);
 
         // A file written by the first version: one craft as attributes of <Team>.
         string legacyPath = Path.Combine(work, "legacy.match.xml");
         File.WriteAllText(legacyPath, "<Match id=\"legacy\"><Team id=\"1\" craft=\"old.xml\" craftHash=\"" + hashA + "\" craftSite=\"AbC123xyz\"><Craft file=\"new.xml\" hash=\"" + hashB + "\"/><Spawn position=\"1,2,3\"/></Team></Match>");
-        IList l1 = (IList)Get(team1Of(Call(store, "Load", legacyPath)), "Crafts");
+        IList l1 = Fighters(team1Of(Call(store, "Load", legacyPath)));
         Check("an old single-craft file is read as the first craft of the list", l1.Count == 2 && (string)Get(l1[0], "File") == "old.xml" && (string)Get(l1[0], "Site") == "AbC123xyz" &&
                                                                                  (string)Get(l1[0], "Hash") == hashA && (string)Get(l1[1], "File") == "new.xml");
         string hostilePath = Path.Combine(work, "hostile.match.xml");
         File.WriteAllText(hostilePath, "<Match id=\"hostile\"><Team id=\"1\"><Craft file=\"evil.xml\"/><Craft file=\"..\\..\\evil.xml\" site=\"../../x\" label=\"&lt;b&gt;Hi\"/><Craft site=\"AbC123xyz\"/><Spawn position=\"1,2,3\"/></Team></Match>");
-        IList h1 = (IList)Get(team1Of(Call(store, "Load", hostilePath)), "Crafts");
+        IList h1 = Fighters(team1Of(Call(store, "Load", hostilePath)));
         Check("a hand-written file is cleaned: folders, ids, labels, doubles and a craft with no file", h1.Count == 1 && (string)Get(h1[0], "File") == "evil.xml" &&
                                                                                                          (string)Get(h1[0], "Site") == "" && (string)Get(h1[0], "Label") == "bHi");
 
         Console.WriteLine("---- the list is a copy of its own");
         object cloned = matchType.GetMethod("Clone").Invoke(reread, null);
-        IList c1 = (IList)Get(team1Of(cloned), "Crafts");
+        IList c1 = Fighters(team1Of(cloned));
         Check("Clone keeps the crafts", c1.Count == 3 && (string)Get(c1[1], "Site") == "AbC123xyz");
         c1.RemoveAt(0);
         Set(c1[0], "Label", "changed");
@@ -351,6 +760,13 @@ internal static class Program
             System.Linq.Expressions.Expression.NotEqual(System.Linq.Expressions.Expression.Field(p, "File"), System.Linq.Expressions.Expression.Constant("tank-a.xml")), p).Compile();
         Delegate none = System.Linq.Expressions.Expression.Lambda(funcType, System.Linq.Expressions.Expression.Constant(false), p).Compile();
         Check("DefaultIndex: the first craft they can use", (int)Call(craftList, "DefaultIndex", d1, notTankA) == 1 && (int)Call(craftList, "DefaultIndex", d1, none) == 0);
+
+        work2 = work;
+        SpawnTypeTests(matchType, store, craftList, choice, reread);
+        Icons(AppContext.BaseDirectory);
+        SpawnHeights(spawnType);
+
+        WindowLayouts();
 
         Console.WriteLine("---- craft from the website");
         Type site = T("SiteCrafts");
@@ -477,6 +893,9 @@ internal static class Program
         Console.WriteLine("---- F4: the rules about the match the game is running");
         Check("the mod's compatibility check, run against the real game files, finds the F4 members",
             RunCompat() == 0);
+
+        Console.WriteLine("---- the map: screen and world");
+        MapGeometry();
 
         Console.WriteLine(failures == 0 ? "ALL CHECKS PASSED" : failures + " CHECK(S) FAILED");
         try { Directory.Delete(work, true); } catch { }

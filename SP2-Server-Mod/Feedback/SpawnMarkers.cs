@@ -1,89 +1,199 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Xml.Linq;
 using Assets.Scripts.Flight;
+using Assets.Scripts.Flight.UI;
 using Assets.Scripts.Multiplayer.ActivityFramework;
+using Jundroo.Juicy.Widgets;
+using SP2ServerMod.UI;
 using UnityEngine;
 
 namespace SP2ServerMod
 {
-    // Markers in the world (phase F5), for a player who has the mod: before the match starts, the spawns of the player's own team, with the
-    // distance, so they can be found from the air. Read from the activity's own data (the StartLocations every player has), drawn with the
-    // game's GUI layer over the flight view. Gone as soon as the match starts (everybody is then taken to their spawn).
+    // Markers over the flight view (phase F5), for a player who has the mod: before the match starts, the spawns of the player's own team, with
+    // the distance, so they can be found from the air. Read from the activity's own data (the StartLocations every player has) and shown with
+    // the game's own widgets, under its menus. Gone as soon as the match starts (everybody is then taken to their spawn).
     internal static class SpawnMarkers
     {
-        private static Texture2D ring;
-        private static GUIStyle label;
+        private const string IdPrefix = "sp2sm-marker-";
+        private const float RefreshInterval = 0.25f;
 
-        public static void OnGui()
+        private sealed class Marker
         {
-            if (!SP2ServerModPlugin.SpawnMarkersEnabled.Value || Event.current == null || Event.current.type != EventType.Repaint) return;
+            public Widget Root;
+            public TextWidget Text;
+            public Vector3 Place;      // the absolute position
+            public string Name, Icon;  // of its spawn type
+        }
 
+        private static readonly List<Marker> Markers = new List<Marker>();
+        private static readonly List<Vector3> Places = new List<Vector3>();
+        private static readonly List<SpawnType> Types = new List<SpawnType>();
+
+        private static Widget parent;
+        private static string color = "";
+        private static float nextRefresh;
+        private static bool placing, failed;
+
+        public static void Tick()
+        {
+            if (failed || Time.unscaledTime < nextRefresh) return;
+            nextRefresh = Time.unscaledTime + RefreshInterval;
+            try
+            {
+                string wanted = Read();
+                if (wanted == null)
+                {
+                    Clear();
+                    return;
+                }
+
+                Widget mainUi = MainUi();
+                if (mainUi == null) return;
+                if (mainUi != parent || Markers.Count != Places.Count || wanted != color || !SameTypes()) Build(mainUi, wanted);
+                for (int i = 0; i < Markers.Count; i++) Markers[i].Place = Places[i];
+
+                FlightScenePlayer player = FlightSceneScript.Instance.LocalPlayer;
+                for (int i = 0; i < Markers.Count; i++)
+                {
+                    TextWidget text = Markers[i].Text;
+                    string line = Markers[i].Name + " spawn " + (i + 1) + "  " + Distance(Vector3.Distance(player.GlobalPosition, Markers[i].Place));
+                    if (text != null && text.Text != line) text.Text = line;
+                }
+            }
+            catch (Exception e)
+            {
+                failed = true;
+                SP2ServerModPlugin.Log.LogError("Spawn markers failed and are off until the game reloads the mod: " + e);
+                Clear();
+            }
+        }
+
+        // The spawns to show (in Places) and their colour; null when there is nothing to show.
+        private static string Read()
+        {
+            if (!SP2ServerModPlugin.SpawnMarkersEnabled.Value) return null;
             FlightSceneScript scene = FlightSceneScript.Instance;
             FlightScenePlayer player = scene != null ? scene.LocalPlayer : null;
             NetworkedActivityScript activity = player != null ? player.NetworkedActivity : null;
-            if (!MatchRules.IsOurs(activity)) return;
-            if (activity.State != NetworkedActivityState.Created && activity.State != NetworkedActivityState.Initialized) return;
+            if (!MatchRules.IsOurs(activity)) return null;
+            if (activity.State != NetworkedActivityState.Created && activity.State != NetworkedActivityState.Initialized) return null;
 
             NetworkedActivityPlayer member = activity.GetPlayer(player);
             string team = member != null && member.Team != null && member.Team.Id == NetworkedActivityTeamIds.Team2 ? "Team2" : "Team1";
             XElement data = activity.Data != null ? activity.Data.XmlData : null;
-            if (data == null) return;
+            if (data == null) return null;
 
-            Camera camera = Assets.Scripts.Flight.Cameras.CameraManagerScript.Instance != null
-                ? Assets.Scripts.Flight.Cameras.CameraManagerScript.Instance.MainCamera
-                : null;
-            if (camera == null) camera = Camera.main;
-            if (camera == null) return;
-
-            EnsureStyle();
-            Color color = team == "Team2" ? new Color(1f, 0.35f, 0.3f, 0.95f) : new Color(0.35f, 0.7f, 1f, 0.95f);
-            Vector3 here = player.GlobalPosition;
-
+            Places.Clear();
+            Types.Clear();
             foreach (XElement group in data.Elements("StartLocations"))
             {
                 if ((string)group.Attribute("teamId") != team) continue;
-                int number = 0;
                 foreach (XElement location in group.Elements("Location"))
                 {
-                    number++;
                     Vector3 position;
                     if (!TryParse((string)location.Attribute("position"), out position)) continue;
-
-                    Vector3 world = Assets.Scripts.Utility.ConvertAbsoluteToFloatingOriginPosition(position);
-                    Vector3 screen = camera.WorldToScreenPoint(world);
-                    if (screen.z <= 0f) continue;   // behind the camera
-
-                    float distance = Vector3.Distance(here, position);
-                    float x = screen.x, y = Screen.height - screen.y;
-                    GUI.color = color;
-                    GUI.DrawTexture(new Rect(x - 12f, y - 12f, 24f, 24f), ring);
-                    label.normal.textColor = color;
-                    GUI.Label(new Rect(x - 80f, y + 12f, 160f, 22f), "Spawn " + number + "  " + Distance(distance), label);
+                    Places.Add(position);
+                    Types.Add(SpawnTypes.In(data, SpawnTypes.Parse((string)location.Attribute(TypedSpawns.Attribute))));
                 }
             }
-            GUI.color = Color.white;
+            if (Places.Count == 0) return null;
+            return team == "Team2" ? "#FF594D" : "#59B3FF";
         }
 
-        private static void EnsureStyle()
+        private static bool SameTypes()
         {
-            if (ring == null)
+            for (int i = 0; i < Markers.Count && i < Types.Count; i++)
+                if (Markers[i].Name != Types[i].Name || Markers[i].Icon != Types[i].Icon) return false;
+            return true;
+        }
+
+        private static void Build(Widget mainUi, string wanted)
+        {
+            Clear();
+            for (int i = 0; i < Places.Count; i++)
             {
-                const int size = 32;
-                ring = new Texture2D(size, size, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
-                for (int py = 0; py < size; py++)
-                    for (int px = 0; px < size; px++)
-                    {
-                        float d = Vector2.Distance(new Vector2(px + 0.5f, py + 0.5f), new Vector2(size / 2f, size / 2f));
-                        float a = Mathf.Clamp01(1.4f - Mathf.Abs(d - 12.5f)) ;   // a ring about 2 px wide
-                        ring.SetPixel(px, py, new Color(1f, 1f, 1f, a));
-                    }
-                ring.Apply();
+                XElement xml = XElement.Parse(
+                    "<Empty id='" + IdPrefix + i + "' anchor='MiddleCenter' width='200' height='60'>" +
+                    "<Image id='" + IdPrefix + "icon-" + i + "' anchor='MiddleCenter' width='34' height='34' color='" + wanted + "' />" +
+                    "<Text id='" + IdPrefix + "text-" + i + "' anchor='MiddleCenter' position='0 -26' width='200' height='22' fontSize='16' " +
+                    "fontStyle='Bold' alignment='Center' color='" + wanted + "' />" +
+                    "</Empty>");
+                Widget widget = mainUi.Context.CreateWidget(xml, mainUi, mainUi.Stylesheet);
+                TextWidget text = widget.FindWidget<TextWidget>(IdPrefix + "text-" + i);
+                KindIcons.Show(widget.FindWidget<ImageWidget>(IdPrefix + "icon-" + i), Types[i].Icon);
+                if (text != null) text.TextMeshPro.raycastTarget = false;
+                widget.transform.SetAsFirstSibling();   // under the game's other menus
+                Markers.Add(new Marker { Root = widget, Text = text, Place = Places[i], Name = Types[i].Name, Icon = Types[i].Icon });
             }
-            if (label == null)
+            parent = mainUi;
+            color = wanted;
+            if (!placing)
             {
-                label = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.UpperCenter, fontSize = 14, fontStyle = FontStyle.Bold };
+                Canvas.willRenderCanvases += Place;
+                placing = true;
             }
+        }
+
+        // Right before the interface is drawn, when the camera has already moved: where each spawn is on the screen.
+        private static void Place()
+        {
+            if (Markers.Count == 0) return;
+            try
+            {
+                Camera camera = Assets.Scripts.Flight.Cameras.CameraManagerScript.Instance != null
+                    ? Assets.Scripts.Flight.Cameras.CameraManagerScript.Instance.MainCamera
+                    : null;
+                if (camera == null) camera = Camera.main;
+                RectTransform area = parent != null ? parent.Rect : null;
+                Canvas canvas = area != null ? area.GetComponentInParent<Canvas>() : null;
+                if (camera == null || canvas == null) return;
+                Camera uiCamera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+
+                foreach (Marker marker in Markers)
+                {
+                    if (marker.Root == null) continue;
+                    Vector3 seen = camera.WorldToViewportPoint(Assets.Scripts.Utility.ConvertAbsoluteToFloatingOriginPosition(marker.Place));
+                    bool shown = seen.z > 0f;
+                    if (marker.Root.gameObject.activeSelf != shown) marker.Root.gameObject.SetActive(shown);
+                    if (!shown) continue;
+
+                    Vector2 local;
+                    if (RectTransformUtility.ScreenPointToLocalPointInRectangle(area, new Vector2(seen.x * Screen.width, seen.y * Screen.height), uiCamera, out local))
+                        marker.Root.Rect.localPosition = local;
+                }
+            }
+            catch (Exception)
+            {
+                // the flight screen is going away: the next tick rebuilds or removes the markers
+            }
+        }
+
+        // The game's flight screen: what is put there hides with the rest of the flight interface.
+        private static Widget MainUi()
+        {
+            FlightSceneScript scene = FlightSceneScript.Instance;
+            FlightUIScript ui = scene != null ? scene.FlightUI : null;
+            Widget root = ui != null ? ui.RootWidget : null;
+            return root != null ? root.FindWidget("main-ui") : null;
+        }
+
+        private static void Clear()
+        {
+            foreach (Marker marker in Markers)
+            {
+                try
+                {
+                    if (marker.Root != null) marker.Root.Destroy();
+                }
+                catch (Exception)
+                {
+                    // it went away with the flight screen
+                }
+            }
+            Markers.Clear();
+            parent = null;
         }
 
         private static string Distance(float meters)
@@ -107,9 +217,9 @@ namespace SP2ServerMod
 
         public static void Shutdown()
         {
-            if (ring != null) UnityEngine.Object.Destroy(ring);
-            ring = null;
-            label = null;
+            if (placing) Canvas.willRenderCanvases -= Place;
+            placing = false;
+            Clear();
         }
     }
 }

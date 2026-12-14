@@ -135,7 +135,7 @@ namespace SP2ServerMod
                 string name = SafeName(match.Id + "-team" + team + "-" + k);
                 bool used = File.Exists(Path.Combine(Folder, name));
                 if (t != null)
-                    foreach (CraftChoice existing in t.Crafts)
+                    foreach (CraftChoice existing in t.AllCrafts())
                         if (string.Equals(existing.File, name, StringComparison.OrdinalIgnoreCase)) used = true;
                 if (!used) return name;
             }

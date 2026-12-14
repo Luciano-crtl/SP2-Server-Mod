@@ -41,6 +41,7 @@ namespace SP2ServerMod
         private static List<CraftChoice> options;
         private static int optionIndex;
         private static string optionsTeamKey;
+        private static XElement activityData;         // of the match being played: it says what the spawn types are
         private static readonly Dictionary<string, int> Chosen = new Dictionary<string, int>();   // match|team -> the player's pick
 
         public static string Status { get; private set; }
@@ -65,6 +66,22 @@ namespace SP2ServerMod
         public static int OptionIndex
         {
             get { return optionIndex; }
+        }
+
+        // The type of the vehicle in force (chooses the spawn), or null without a loadout.
+        public static string CurrentType
+        {
+            get
+            {
+                if (lockedId == null || options == null || optionIndex >= options.Count) return null;
+                return options[optionIndex].TypeId;
+            }
+        }
+
+        // A spawn type as the match being played describes it.
+        public static SpawnType TypeInfo(string id)
+        {
+            return SpawnTypes.In(activityData, id);
         }
 
         // Changes when the list or the pick changes: the menu builds its rows again.
@@ -128,7 +145,7 @@ namespace SP2ServerMod
                 optionsTeamKey = teamKey;
 
                 CraftChoice craft = crafts[index];
-                string key = teamKey + "|" + index + "|" + craft.File + "|" + craft.Hash + "|" + craft.Site;
+                string key = teamKey + "|" + index + "|" + craft.TypeId + "|" + craft.File + "|" + craft.Hash + "|" + craft.Site;
                 string hiddenId = HiddenId(matchId, team, index);
 
                 if (appliedKey != key)
@@ -181,6 +198,7 @@ namespace SP2ServerMod
 
             XElement data = activity.Data.XmlData;
             if (data == null) return false;
+            activityData = data;
             crafts = CraftList.Read(data, team);
             if (crafts.Count == 0) return false;
 
@@ -251,7 +269,8 @@ namespace SP2ServerMod
             restartPending = !switching || lobby;
             nextAttemptAt = 0f;
 
-            string number = count > 1 ? " (" + (index + 1) + " of " + count + ")" : "";
+            string number = " (" + TypeInfo(choice.TypeId).Name + (count > 1 ? ", " + (index + 1) + " of " + count : "") + ")";
+            ModHello.Announce();   // the host picks the spawn by the vehicle's type
             SP2ServerModPlugin.Log.LogInfo("Loadout: team " + team + " of the match flies '" + choice.File + "'" + number + " (from " + where + "); your own craft was '" + previousCraftId + "'");
             Say(restartPending ? "Your team's craft: " + choice.Title + number
                                : "Your next craft: " + choice.Title + number + " (you get it when you spawn again)");

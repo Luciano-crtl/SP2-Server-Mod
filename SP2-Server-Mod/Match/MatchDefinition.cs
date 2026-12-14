@@ -15,9 +15,11 @@ namespace SP2ServerMod
     {
         public Vector3 Position;        // absolute world position (the same numbers the game's own start locations use)
         public Vector3 Rotation;        // euler angles, normally (0, heading, 0)
+        public string TypeId = SpawnTypes.Fighter;   // who starts here: the players whose vehicle is of this spawn type
         public bool OnGround = true;
         public float Speed;             // m/s along the heading when starting in the air
-        public float Spread = 15f;      // the game places crafts that start together side by side, up to this many meters
+        public float Spread = 15f;      // the game places crafts that start together side by side, up to this many meters to each side
+        public bool AboveSea;           // the organizer sets its height above the sea (ASL), not above the ground (AGL): kept when it is moved
 
         public SpawnPoint Clone()
         {
@@ -30,13 +32,58 @@ namespace SP2ServerMod
         public int Number;              // 1 or 2
         public readonly List<SpawnPoint> Spawns = new List<SpawnPoint>();
 
-        // The crafts the players of this team may fly (phase F3; a list since F8). The host adds as many as he wants (CraftList.Max). Empty = the
-        // players fly their own.
-        public readonly List<CraftChoice> Crafts = new List<CraftChoice>();
+        // The crafts the players of this team may use (phase F3; a list since F8), one list for each spawn type. With all of them empty the
+        // players use their own.
+        private readonly Dictionary<string, List<CraftChoice>> lists = new Dictionary<string, List<CraftChoice>>();
+
+        public List<CraftChoice> CraftsFor(string type)
+        {
+            List<CraftChoice> list;
+            if (!lists.TryGetValue(type, out list)) lists[type] = list = new List<CraftChoice>();
+            return list;
+        }
+
+        // The types that have crafts here: in the order of the organizer's list, then any other.
+        public List<string> CraftTypes()
+        {
+            List<string> types = new List<string>();
+            foreach (SpawnType type in SpawnTypes.All)
+                if (lists.ContainsKey(type.Id) && lists[type.Id].Count > 0) types.Add(type.Id);
+            foreach (KeyValuePair<string, List<CraftChoice>> pair in lists)
+                if (pair.Value.Count > 0 && !types.Contains(pair.Key)) types.Add(pair.Key);
+            return types;
+        }
+
+        public IEnumerable<CraftChoice> AllCrafts()
+        {
+            foreach (string type in CraftTypes())
+                foreach (CraftChoice craft in lists[type])
+                    yield return craft;
+        }
+
+        // Adds a craft to the list of a type, or replaces the one with the same file there. False when that list is full.
+        public bool Add(string type, CraftChoice craft)
+        {
+            craft.TypeId = type;
+            return CraftList.Upsert(CraftsFor(type), craft);
+        }
+
+        public void RemoveType(string type)
+        {
+            lists.Remove(type);
+        }
 
         public bool HasCraft
         {
-            get { return Crafts.Count > 0; }
+            get { return CraftTypes().Count > 0; }
+        }
+
+        public int SpawnsOf(string type)
+        {
+            int count = 0;
+            foreach (SpawnPoint spawn in Spawns)
+                if (spawn.TypeId == type) count++;
+            return count;
         }
 
         public string GameId
@@ -48,7 +95,8 @@ namespace SP2ServerMod
         {
             TeamDefinition copy = new TeamDefinition { Number = Number };
             foreach (SpawnPoint spawn in Spawns) copy.Spawns.Add(spawn.Clone());
-            foreach (CraftChoice craft in Crafts) copy.Crafts.Add(craft.Clone());
+            foreach (KeyValuePair<string, List<CraftChoice>> pair in lists)
+                foreach (CraftChoice craft in pair.Value) copy.CraftsFor(pair.Key).Add(craft.Clone());
             return copy;
         }
     }
@@ -107,6 +155,20 @@ namespace SP2ServerMod
             return copy;
         }
 
+        // The spawn types this match has something of (spawns or vehicles).
+        public List<string> TypesUsed()
+        {
+            List<string> used = new List<string>();
+            foreach (TeamDefinition team in Teams)
+            {
+                foreach (SpawnPoint spawn in team.Spawns)
+                    if (!used.Contains(spawn.TypeId)) used.Add(spawn.TypeId);
+                foreach (string type in team.CraftTypes())
+                    if (!used.Contains(type)) used.Add(type);
+            }
+            return used;
+        }
+
         public IEnumerable<SpawnPoint> AllSpawns()
         {
             foreach (TeamDefinition team in Teams)
@@ -132,6 +194,14 @@ namespace SP2ServerMod
             }
             if (TimerSeconds <= 0)
                 warnings.Add("timer is " + TimerSeconds + " s: the match would end at once");
+
+            foreach (TeamDefinition team in Teams)
+            {
+                if (team.Spawns.Count == 0 || (Mode == MatchMode.FreeForAll && team.Number != 1)) continue;
+                foreach (string type in team.CraftTypes())
+                    if (team.SpawnsOf(type) == 0)
+                        warnings.Add("team " + team.Number + " has vehicles of the type " + SpawnTypes.NameOf(type) + " but no spawn of it: they start at any spawn");
+            }
 
             // The game tells spawn locations apart by their position rounded to 10 m (StartLocationData.GetSpawnLocationHashCode):
             // two spawns in the same 10 m cell count as one.

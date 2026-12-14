@@ -17,9 +17,25 @@ For every test, write down what happened and send the logs (see README, REPORTIN
    [ ] The blue "SP2 Server Mod" button is in the flight menu and opens the window.
 
 1. Making a match (HOST)
-   [ ] New match, two teams, one spawn each, lives 1, time 5 minutes, kill limit 0.
-   [ ] The section does not say "NOT LISTED"; the match is in Activities > Combat.
-   [ ] Close the game, open it again: the match is still in the window.
+   [ ] New match, two teams, lives 1, time 5 minutes, kill limit 0.
+   [ ] "Open spawn map": add one spawn for each team (right click). The match is in
+       Activities > Combat.
+   [ ] Close the game, open it again: the match and its spawns are still there.
+
+1b. The map (HOST)
+   [ ] Drag, wheel, middle drag (rotate, tilt) and a click on the compass (north up).
+   [ ] Right-drag the tip of an arrow: a velocity arrow. A plain right click opens the menu.
+   [ ] AGL / ASL: the spawn does not move when you switch; drag it over a hill in each mode.
+   [ ] "Show spawn areas": circles in the team colors.
+   [ ] An air spawn with speed, a ship on water, a vehicle on land: each starts as set.
+
+1c. Spawn types (HOST, then everybody)
+   [ ] Make a new type, give it an icon, put a craft of each team on it and on another type.
+   [ ] In the match each player starts at a spawn of their craft's type ("[spawn]" lines).
+
+1d. Teams and beams
+   [ ] The other team has red markers; radar and missiles lock on them, not on your team.
+   [ ] "Spawn beams" on: only the creator of the activity sees them.
 
 2. Starting a match (HOST + P1 + P2)
    [ ] HOST creates the match; P1 and P2 can join and choose a team.
@@ -41,16 +57,16 @@ For every test, write down what happened and send the logs (see README, REPORTIN
    [ ] When the match ends the camera goes back to normal.
 
 5. Team crafts (HOST sets them, then P1 and P2 join)
-   [ ] "Add the craft I'm flying" for team 1 (twice, with two different crafts): the section
-       lists "Craft 1" and "Craft 2". P1 on team 1 has both files in the folder.
-   [ ] P1 sees "Your team's crafts" at the top of the window, with the first craft in blue;
+   [ ] "+ Craft I'm flying" for team 1 (twice, with two different crafts, same spawn type):
+       both are listed. P1 on team 1 has both files in the folder.
+   [ ] P1 sees "Pick your craft" at the top of the main window, with the first craft in blue;
        picking the other one swaps P1's craft at once (before the start).
    [ ] During the match the "Craft" bar on the left shows P1's craft; clicking it picks the
        next one, and P1's craft in the air does NOT change (the next spawn loads it; try
        with lives 3: after being shot down P1 comes back in the new craft).
    [ ] P1 flies one craft, P3 (a second player with the mod) the other: both are accepted by
        the server ("[craft check] ... flies a craft of the team: the hash matches" twice).
-   [ ] "Add craft from the website" for team 2 with a link: P1 on team 2 downloads it by itself.
+   [ ] "+ Link or name" for team 2 with a website link: P1 on team 2 downloads it by itself.
    [ ] P2 on team 2 gets the links in the chat (one line per craft, clickable), about 7 seconds after joining.
    [ ] Change craft during the match: P1 gets "This match requires one of your team's crafts".
    [ ] Leaving the match: P1's own craft comes back.

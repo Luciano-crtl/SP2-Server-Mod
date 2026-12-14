@@ -1,5 +1,6 @@
 using System;
 using BepInEx;
+using SP2ServerMod.MapView;
 using BepInEx.Configuration;
 using BepInEx.Logging;
 using SP2ServerMod.UI;
@@ -14,7 +15,7 @@ namespace SP2ServerMod
     public class SP2ServerModPlugin : BaseUnityPlugin
     {
         public const string PluginGuid = "com.yourname.sp2servermod";
-        public const string Version = "0.8.0";
+        public const string Version = "0.9.0";
 
         internal static ManualLogSource Log;
         internal static SP2ServerModPlugin Instance;
@@ -22,6 +23,7 @@ namespace SP2ServerMod
         internal static ConfigEntry<Key> MarkSpawnKey;
         internal static ConfigEntry<Key> ReloadMatchesKey;
         internal static ConfigEntry<float> BeamHeight;
+        internal static ConfigEntry<bool> BeamsEnabled;
 
         // Server rules (phase F4). They act where the game runs the server: the machine of whoever hosts the match.
         internal static ConfigEntry<bool> Referee;
@@ -34,6 +36,7 @@ namespace SP2ServerMod
         internal static ConfigEntry<bool> HudEnabled;
         internal static ConfigEntry<bool> SpawnMarkersEnabled;
         internal static ConfigEntry<bool> EnemyTint;
+        internal static ConfigEntry<bool> FixTeamNumbers;
 
         // Spectator mode (phase F6).
         internal static ConfigEntry<bool> SpectatorEnabled;
@@ -53,6 +56,8 @@ namespace SP2ServerMod
             ReloadMatchesKey = Config.Bind("Keys", "ReloadMatchesKey", Key.End,
                 "Reads the .match.xml files again and registers the matches again (no need to restart the game after editing one). None = off.");
 
+            BeamsEnabled = Config.Bind("Beams", "SpawnBeams", false,
+                "Vertical beams at the spawns of a match, seen only by the player who created its activity, while in it.");
             BeamHeight = Config.Bind("Beams", "BeamHeight", 1000f,
                 new ConfigDescription("How high (in meters) the vertical beams at the spawns reach (the mod's menu, Spawn beams).",
                     new AcceptableValueRange<float>(100f, 3000f)));
@@ -77,6 +82,9 @@ namespace SP2ServerMod
                 "Before a match starts, marks the spawns of your team in the world, with the distance. Only you see it, and only with the mod.");
             EnemyTint = Config.Bind("Display", "EnemyTint", true,
                 "In a team match of the mod, the players of the other team get the game's red enemy marker instead of the blue one. Only you see it, and only with the mod.");
+            FixTeamNumbers = Config.Bind("Teams", "FixTeamNumbers", true,
+                "The game gives both sides of a team deathmatch the same team number, so weapons do not lock on the other side. In the mod's matches: when this " +
+                "game hosts, each side gets its own number (for everybody); when somebody else hosts, the sides are told apart on this computer only.");
 
             SpectatorEnabled = Config.Bind("Spectator", "Enabled", true,
                 "When you are out of lives in a match of the mod, the camera follows the players who are still alive (the game's impact camera on their cockpit). Only you, and only with the mod.");
@@ -105,12 +113,15 @@ namespace SP2ServerMod
             try
             {
                 MatchRegistry.Tick();
+                SpawnMap.Tick();
                 SpawnMarker.Tick();
                 SpawnBeams.Tick();
                 ServerPanel.Tick();
                 TeamLoadout.Tick();
+                TeamNumbers.Tick();
                 SiteCrafts.Tick();
                 MatchHud.Tick();
+                SpawnMarkers.Tick();
                 ModHello.Tick();
                 Spectator.Tick();
             }
@@ -120,23 +131,6 @@ namespace SP2ServerMod
                 {
                     updateFailureLogged = true;
                     Log.LogError("SP2 Server Mod update failed (said once): " + e);
-                }
-            }
-        }
-
-        private void OnGUI()
-        {
-            try
-            {
-                SpawnMarkers.OnGui();
-                Spectator.OnGui();
-            }
-            catch (Exception e)
-            {
-                if (!updateFailureLogged)
-                {
-                    updateFailureLogged = true;
-                    Log.LogError("SP2 Server Mod markers failed (said once): " + e);
                 }
             }
         }
@@ -157,14 +151,18 @@ namespace SP2ServerMod
         {
             // The plugin was reloaded (F6) or the game is closing: take our matches out of the game's list, close the menu, remove the
             // beams and the patches. Each step on its own, so one failing does not leave the others behind.
+            Step("map", SpawnMap.Shutdown);
             Step("matches", MatchRegistry.Shutdown);
             Step("loadout", TeamLoadout.Shutdown);
+            Step("team numbers", TeamNumbers.Shutdown);
             Step("downloads", SiteCrafts.Shutdown);
             Step("referee", MatchReferee.Shutdown);
             Step("match display", MatchHud.Shutdown);
             Step("hello", ModHello.Shutdown);
             Step("spectator", Spectator.Shutdown);
             Step("markers", SpawnMarkers.Shutdown);
+            Step("spawns by type", TypedSpawns.Shutdown);
+            Step("icons", KindIcons.Shutdown);
             Step("beams", SpawnBeams.Shutdown);
             Step("menu", ServerPanel.Shutdown);
             Step("patches", Patcher.Remove);

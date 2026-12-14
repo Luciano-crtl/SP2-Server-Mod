@@ -3,3 +3,4 @@ obj/
 .vs/
 dist/
 *.user
+__pycache__/

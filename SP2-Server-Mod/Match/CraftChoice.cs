@@ -13,6 +13,7 @@ namespace SP2ServerMod
         public string Hash = "";    // the game's hash of its contents: everybody must have exactly this version
         public string Site = "";    // the id of the craft on the SimplePlanes website, when it came from there: players without the file download it
         public string Label = "";   // the craft's own name, for buttons and messages
+        public string TypeId = SpawnTypes.Fighter;   // the spawn type whose list it is in
 
         public CraftChoice Clone()
         {
@@ -78,12 +79,12 @@ namespace SP2ServerMod
 
         // ---- In the activity's <Data> (travels to every player) ---------------------------
 
-        // <Craft team="1" file="tank.xml" hash="..." site="..." label="Tank"/>, one for each craft, in order.
-        public static void Write(XElement data, int team, IList<CraftChoice> crafts)
+        // <Craft team="1" type="ship" file="boat.xml" hash="..." site="..." label="Boat"/>, one for each craft, in order.
+        public static void Write(XElement data, int team, IList<CraftChoice> crafts, string type)
         {
             foreach (CraftChoice craft in crafts)
             {
-                XElement element = new XElement("Craft", new XAttribute("team", team), new XAttribute("file", craft.File));
+                XElement element = new XElement("Craft", new XAttribute("team", team), new XAttribute("file", craft.File), new XAttribute("type", type));
                 if (!string.IsNullOrEmpty(craft.Hash)) element.Add(new XAttribute("hash", craft.Hash));
                 if (!string.IsNullOrEmpty(craft.Site)) element.Add(new XAttribute("site", craft.Site));
                 if (!string.IsNullOrEmpty(craft.Label)) element.Add(new XAttribute("label", craft.Label));
@@ -91,7 +92,7 @@ namespace SP2ServerMod
             }
         }
 
-        // The crafts of one team from the activity's <Data>. Files and ids are cleaned (they come over the network).
+        // The crafts of one team, of every type, from the activity's <Data>. Files and ids are cleaned (they come over the network).
         public static List<CraftChoice> Read(XElement data, int team)
         {
             List<CraftChoice> list = new List<CraftChoice>();
@@ -101,12 +102,23 @@ namespace SP2ServerMod
                 int number;
                 if (!int.TryParse((string)element.Attribute("team"), out number) || number != team) continue;
                 CraftChoice craft = From(element);
-                if (craft != null) Upsert(list, craft);
+                if (craft == null) continue;
+
+                // Once per file and type, and at most Max of each type.
+                int sameType = 0;
+                bool there = false;
+                foreach (CraftChoice other in list)
+                {
+                    if (other.TypeId != craft.TypeId) continue;
+                    sameType++;
+                    if (string.Equals(other.File, craft.File, StringComparison.OrdinalIgnoreCase)) there = true;
+                }
+                if (!there && sameType < Max) list.Add(craft);
             }
             return list;
         }
 
-        // A <Craft> element (in a .match.xml team or in the activity) as a craft, or null without a usable file.
+        // A <Craft> element (in a .match.xml team or in the activity) as a craft, or null without a usable file. Without a type: fighter.
         public static CraftChoice From(XElement element)
         {
             string file = CraftProvider.SafeName((string)element.Attribute("file") ?? "");
@@ -117,7 +129,14 @@ namespace SP2ServerMod
                 Hash = ((string)element.Attribute("hash") ?? "").Trim(),
                 Site = SiteCrafts.ParseId((string)element.Attribute("site") ?? ""),
                 Label = CleanLabel((string)element.Attribute("label") ?? ""),
+                TypeId = TypeOf((string)element.Attribute("type")),
             };
+        }
+
+        private static string TypeOf(string text)
+        {
+            string type = SpawnTypes.Parse(text);
+            return type.Length > 0 ? type : SpawnTypes.Fallback;
         }
 
         // ---- The server's rule ------------------------------------------------------------

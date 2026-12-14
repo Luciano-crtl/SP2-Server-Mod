@@ -26,6 +26,8 @@ namespace SP2ServerMod
         private const float ModdedTimeout = 15f;       // a hello is trusted for this long
 
         private static readonly Dictionary<int, float> ModdedUntil = new Dictionary<int, float>();
+        private static readonly Dictionary<int, string> Kinds = new Dictionary<int, string>();   // the spawn type each one is going to use
+        private const string KindMark = "|k=";
         private static float nextCheck;
         private static float nextHeartbeat;
         private static bool failureLogged;
@@ -55,6 +57,20 @@ namespace SP2ServerMod
             get { return ModdedUntil.Count(pair => Time.unscaledTime < pair.Value); }
         }
 
+        // The type of vehicle a player with the mod said they use (for the spawns by type).
+        public static bool TryGetType(int playerId, out string type)
+        {
+            type = null;
+            return IsModded(playerId) && Kinds.TryGetValue(playerId, out type);
+        }
+
+        // Something in the hello changed: say it at the next look, not in some seconds.
+        public static void Announce()
+        {
+            nextHeartbeat = 0f;
+            nextCheck = 0f;
+        }
+
         // Every frame. A client (not the server) says hello; the server has nothing to say: it is the one that listens.
         public static void Tick()
         {
@@ -68,7 +84,9 @@ namespace SP2ServerMod
                 if (net == null || !net.IsClientStarted || net.IsServerStarted) return;
                 if (scene.AllPlayers.Count() < 2) return;   // nobody to tell
 
-                if (Time.unscaledTime >= nextHeartbeat && Send(SP2ServerModPlugin.Version))
+                string type = TeamLoadout.CurrentType;
+                string payload = SP2ServerModPlugin.Version + (type != null ? KindMark + type : "");
+                if (Time.unscaledTime >= nextHeartbeat && Send(payload))
                     nextHeartbeat = Time.unscaledTime + HeartbeatInterval;
             }
             catch (Exception e)
@@ -96,14 +114,22 @@ namespace SP2ServerMod
         }
 
         // A hello arrived from this player's craft.
-        public static void OnMessage(NetworkAircraftScript sender)
+        public static void OnMessage(NetworkAircraftScript sender, ArraySegment<byte> data)
         {
             ModdedUntil[sender.PlayerId] = Time.unscaledTime + ModdedTimeout;
+
+            // What was written is the version and, maybe, "|k=ship" (the type of vehicle). Looked for as plain text in the bytes.
+            string text = System.Text.Encoding.UTF8.GetString(data.Array, data.Offset + 3, data.Count - 3);
+            int at = text.IndexOf(KindMark, StringComparison.Ordinal);
+            string type = at >= 0 ? SpawnTypes.Parse(text.Substring(at + KindMark.Length)) : "";
+            if (type.Length > 0) Kinds[sender.PlayerId] = type;
+            else Kinds.Remove(sender.PlayerId);
         }
 
         public static void Shutdown()
         {
             ModdedUntil.Clear();
+            Kinds.Clear();
         }
     }
 
@@ -120,7 +146,7 @@ namespace SP2ServerMod
 
             try
             {
-                ModHello.OnMessage(__instance);
+                ModHello.OnMessage(__instance, data);
             }
             catch (Exception e)
             {

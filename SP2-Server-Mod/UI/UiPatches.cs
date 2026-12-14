@@ -27,18 +27,16 @@ namespace SP2ServerMod.UI
         }
     }
 
-    // 2) When the game asks for our panel's XML, give it ours instead of looking in its files.
+    // 2) When the game asks for the XML of one of our windows, give it ours instead of looking in its files.
     [HarmonyPatch(typeof(Jundroo.Juicy.ResourceLoader), "LoadXml")]
     internal static class PanelLayoutPatch
     {
         private static bool Prefix(string path, ref XElement __result)
         {
-            if (path == ServerPanel.PanelXmlPath)
-            {
-                __result = ServerPanel.BuildLayout();
-                return false;   // skip the original
-            }
-            return true;        // not ours: run the original
+            XElement ours = ServerPanel.BuildLayout(path);
+            if (ours == null) return true;   // not ours: run the original
+            __result = ours;
+            return false;                    // skip the original
         }
     }
 

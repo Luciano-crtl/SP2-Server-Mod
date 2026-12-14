@@ -1,11 +1,11 @@
-SP2 Server Mod {version}  (TEST BUILD)
+SP2 Server Mod {version}  (ALPHA)
 ======================================
 
-Custom matches for SimplePlanes 2 hosts: fixed spawns, one or two teams, a craft for
-each team, lives and a kill limit, on-screen feedback, and a spectator camera for the
-players who are out.
+Custom matches for SimplePlanes 2 hosts: spawns set up on a map, one or two teams,
+your own spawn types with crafts for each, lives and a kill limit, on-screen feedback,
+and a spectator camera for the players who are out.
 
-This is a test build, shared with testers only. Parts of it have never run in a real
+This is an alpha. Parts of it have never run in a real
 multiplayer match. Please read TEST-PLAN.txt and send back the log (see REPORTING).
 
 
@@ -47,38 +47,42 @@ MAKING A MATCH
 --------------
 1. Start a flight. In the flight menu press the blue "SP2 Server Mod" button: a window
    opens at the top right.
-2. Press "New match". Then set, in its section: the name, "Two teams (TDM)" (off = every
-   player for themselves), "Time limit", "Lives" (0 = no limit), "Kill limit" (0 = none).
-3. Spawns: fly to where a team should start and press "Add spawn here" in that team's
-   section. (Within 10 m of the ground it is a ground start; higher up it is an air start
-   with your current speed.) Keep spawns at least 10 m apart. Team deathmatch needs at
-   least one spawn for each team. "Vertical beam" shows a tall beam at a spawn so you
-   can find it; "Go to spawn" takes you there.
-4. Crafts for a team (optional). A team can have SEVERAL crafts (up to 8) and every
-   player picks one of them; without any, players fly their own craft.
-   - "Add the craft I'm flying": the craft you are flying is added to the team's crafts.
-     It is saved to BepInEx\config\sp2servermod\crafts. A player with the mod needs the
-     same file in that folder, so give them the files.
-   - "Add craft from the website": paste the link of a craft published on the
-     SimplePlanes website. Players with the mod download it by themselves.
-   - "Add craft from my list": the file name of a craft in your own craft list.
-   - "Remove craft N" / "Remove all crafts".
-   A player with the mod picks theirs in the window ("Your team's crafts", at the top)
-   or by clicking the "Craft" bar on the left of the flight screen (it picks the next
-   one). Before the match starts the craft is swapped at once; once it is running a new
-   pick is the craft you get the next time you spawn. The server accepts any craft of
-   the team.
+2. Press "+ New match". In its editor set the name, the description, "Two teams" (off =
+   every player for themselves), "Time limit", "Lives" and "Kill limit" (0 = no limit).
+3. Press "Open spawn map". There:
+     drag = move, wheel = zoom, middle drag = rotate and tilt, click the compass = north up
+     right click on the ground = add a spawn (pick its type)
+     right click on a spawn = type, height (AGL or ASL), speed, spread, go there, delete
+     drag a spawn = move it; drag the tip of its arrow = turn it
+     right-drag the tip of the arrow = velocity arrow (its length is the start speed)
+     "Spawns for" (top) = the team of new spawns
+     H = your craft, F = all spawns, 1 to 9 = add a spawn of that type at the mouse
+   Keep spawns at least 10 m apart. Team deathmatch needs at least one spawn per team.
+4. Spawn types and crafts (optional), in the "Spawn types" window of the map. Open a
+   type to rename it, change its icon (yours too: "+ My own picture") or delete it, and
+   to set each team's crafts for it (up to 8 per type):
+   - "+ Craft I'm flying": the craft you are flying. It is saved to
+     BepInEx\config\sp2servermod\crafts; a player with the mod needs the same file
+     there, so give them the files.
+   - "+ Link or name": a craft published on the SimplePlanes website (players with the
+     mod download it by themselves) or one of your own craft list.
+   Without any craft, players fly their own. Each player starts at a spawn of the type
+   of their craft. A player with the mod picks theirs in the main window ("This match")
+   or by clicking the "Craft" bar on the left of the flight screen. Before the match
+   starts the craft is swapped at once; once it runs, at your next spawn.
 5. Everything is saved at once to BepInEx\config\sp2servermod\<match>.match.xml.
 6. Start it: Activities menu > Combat > your match. Players join the activity and pick a
    team. The match must be created from the game of a player who has the mod.
 
-If the match is not in the activity list, the panel says why in its section ("NOT LISTED":
-for example a team without a spawn).
+If the match is not in the activity list, its editor says why (for example: a team
+without a spawn).
 
 
 SETTINGS
 --------
-The panel has "Match display" (what you see) and "Server rules (when you host)":
+The main window has three folded sections:
+"My screen": Match bars, Spawn markers, Spectator camera.
+"When I host":
   Referee                  ends the match at the kill limit or when one player/team is left
   No spawn without lives   a player who is out cannot come back; no joining a running match with lives
   Announce on screen       the game's own messages, seen by everybody
@@ -86,7 +90,10 @@ The panel has "Match display" (what you see) and "Server rules (when you host)":
   Craft check              off / log only / enforce. Starts on "log only": it only writes
                            "[craft check]" lines. Switch to "enforce" (removes a craft that is
                            not one of the team's) once the log says "the hash matches" for your crafts.
-All of it is also in BepInEx\config\com.yourname.sp2servermod.cfg.
+"Spawn beams and files": "Spawn beams" (off at first) puts a vertical beam at every spawn
+of a match whose activity YOU created, seen only by you.
+All of it is also in BepInEx\config\com.yourname.sp2servermod.cfg, with "EnemyTint" (red
+markers for the other team) and "FixTeamNumbers" (weapons lock on the other team).
 
 Keys (changeable in the .cfg):  Insert = copy a <Spawn> line for where you are,
 End = read the match files again, "." and "," = next / previous player while spectating.
@@ -107,7 +114,7 @@ KNOWN LIMITS
   from their own computer. They get the website link, or can copy a teammate's craft from
   the player list.
 * No spectator for players without the mod.
-* Expect rough edges: this is the first build that is tested by other people.
+* Alpha: the map and the spawn types have had very little use in the game so far.
 
 
 UNINSTALL

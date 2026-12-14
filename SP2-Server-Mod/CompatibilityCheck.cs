@@ -145,6 +145,7 @@ namespace SP2ServerMod
 
                 // Phase F5: what the player sees (the bars of the match, markers).
                 Property(activity, "TimerValue");
+                Property(activity, "IsActivityHost");     // who created it: the only one who sees the spawn beams
                 Property(activityPlayer, "PlayerId");
                 Property(ui, "RootWidget");
                 Property(main, "Instance");
@@ -161,6 +162,48 @@ namespace SP2ServerMod
                 Type cameras = Find(game, "Assets.Scripts.Flight.Cameras.CameraManagerScript");
                 Property(cameras, "Instance");
                 Property(cameras, "MainCamera");
+
+                // The game team numbers (weapons lock on the other side): the server's start of an activity, the deathmatch's two-team flag,
+                // the client's own handling of a team change and the relation between two numbers.
+                MethodNamed(activity, "ServerInitialize");
+                Method(activity, "GetTeam", Find(game, "Assets.Scripts.Multiplayer.ActivityFramework.NetworkedActivityTeamIds"));
+                Property(activityTeam, "Players");
+                Type deathmatch = Find(game, "Assets.Scripts.Multiplayer.ActivityFramework.Activities.Deathmatch.DeathmatchActivityScript");
+                if (deathmatch != null && deathmatch.GetProperty("IsTeamBasedDeathmatch", Any)?.GetSetMethod(true) == null)
+                    Fail("setter DeathmatchActivityScript.IsTeamBasedDeathmatch (team numbers when this game hosts)");
+                Property(networkPlayer, "TeamId");
+                if (!networkPlayer.GetMethods(Any).Any(m => m.Name.StartsWith("RpcLogic___ChangeTeamClientRpc___")))
+                    Fail("method NetworkPlayerScript.RpcLogic___ChangeTeamClientRpc___* (weapons locking on the other team)");
+                Method(Find(game, "Assets.Scripts.Flight.Combat.Teams.TeamAggressionManager"), "GetAggressionLevel", typeof(ushort), typeof(ushort));
+
+                // The map: loading far places, the terrains it measures, and the keyboard it keeps from the game.
+                Type proximity = Find(game, "Assets.Scripts.Flight.Proximity.ProximityLoader");
+                Field(proximity, "_playerTransforms", typeof(System.Collections.Generic.List<Func<UnityEngine.Transform>>));
+                Field(proximity, "_proximityLoadedObjects", typeof(IList));
+                Property(proximity, "Terrains");
+                Property(Find(game, "Assets.Scripts.UI.UserInterface"), "AllowKeyboardInputs");
+                Property(Find(game, "Assets.Scripts.Flight.StartLocations.StartLocationManagerScript"), "Locations");
+
+                // Spawns by type: the game picks a spawn on the server, taking the team's in turn.
+                Type activityScript = Find(game, "Assets.Scripts.Multiplayer.ActivityFramework.NetworkedActivityScript");
+                MethodNamed(activityScript, "RegisterPlayerWithInitialStartLocation");
+                MethodNamed(activityScript, "GetPlayerSpawnLocation");
+                if (activityScript != null)
+                {
+                    FieldInfo next = activityScript.GetField("_startLocationsNextIndex", Any);
+                    if (next == null || next.FieldType.GetProperty("Item") == null) Fail("field NetworkedActivityScript._startLocationsNextIndex");
+                }
+
+                // The map's windows (the game's interface on the map's own canvas) and its sea (the game's water layer is left out).
+                Type gameUi = Find(game, "Assets.Scripts.UI.UserInterface");
+                Method(gameUi, "CreateContext", typeof(UnityEngine.RectTransform), typeof(object));
+                Property(gameUi, "Transform");
+                Property(Find(game, "Assets.Scripts.UI.PanelDialogScript"), "Panel");
+                Assembly crest = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "WaveHarmonic.Crest");
+                Type water = crest != null ? crest.GetType("WaveHarmonic.Crest.WaterRenderer") : null;
+                PropertyInfo surface = water != null ? water.GetProperty("Surface", Any) : null;
+                if (surface == null) Fail("property WaveHarmonic.Crest.WaterRenderer.Surface (the map's sea)");
+                else Property(surface.PropertyType, "Layer");
             }
             catch (Exception e)
             {

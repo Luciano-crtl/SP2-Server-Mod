@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Xml.Linq;
 using System.Globalization;
 using Assets.Scripts.Craft;
 using Assets.Scripts.Craft.Parts;
@@ -8,6 +9,7 @@ using Assets.Scripts.Flight.Cameras;
 using Assets.Scripts.Input;
 using Assets.Scripts.Multiplayer.ActivityFramework;
 using HarmonyLib;
+using Jundroo.Juicy.Widgets;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -81,6 +83,7 @@ namespace SP2ServerMod
 
                 KeepCamera();
                 lastHint = BuildHint(activity);
+                ShowHint();
             }
             catch (Exception e)
             {
@@ -197,6 +200,7 @@ namespace SP2ServerMod
             targetPart = null;
             watched = null;
             lastHint = null;
+            HideHint();
         }
 
         // ---- Keys -------------------------------------------------------------------
@@ -233,28 +237,66 @@ namespace SP2ServerMod
             return "Watching " + player.Name + team + "      " + keys;
         }
 
-        // ---- Drawn over the flight view -----------------------------------------------
+        // ---- The box at the bottom of the screen: the game's own kind of button ------------
 
-        private static GUIStyle style;
+        private const string HintId = "sp2sm-spectator";
+        private static Widget box;
+        private static TextWidget boxText;
 
-        public static void OnGui()
+        private static void ShowHint()
         {
             string hint = Hint;
-            if (hint == null || Event.current == null || Event.current.type != EventType.Repaint) return;
-
-            if (style == null)
+            if (hint == null)
             {
-                style = new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleCenter, fontSize = 18, fontStyle = FontStyle.Bold };
-                style.normal.textColor = Color.white;
+                HideHint();
+                return;
             }
-            float width = Mathf.Min(Screen.width - 40f, 640f);
-            GUI.Box(new Rect((Screen.width - width) / 2f, Screen.height - 80f, width, 40f), hint, style);
+
+            if (box == null)
+            {
+                FlightSceneScript scene = FlightSceneScript.Instance;
+                Assets.Scripts.Flight.UI.FlightUIScript ui = scene != null ? scene.FlightUI : null;
+                Widget root = ui != null ? ui.RootWidget : null;
+                Widget mainUi = root != null ? root.FindWidget("main-ui") : null;
+                if (mainUi == null) return;
+
+                box = mainUi.Context.CreateWidget(XElement.Parse(
+                    "<Button id='" + HintId + "' class='btn btn-flight' anchor='BottomCenter' position='0 40' width='660' height='44' " +
+                    "tooltip='Watch the next player'><Text id='" + HintId + "-text' fontSize='20' alignment='Center' color='White' /></Button>"),
+                    mainUi, mainUi.Stylesheet);
+                boxText = box.FindWidget<TextWidget>(HintId + "-text");
+                if (boxText != null) boxText.TextMeshPro.richText = false;   // players' names are shown as they are
+                box.Clicked += OnHintClicked;
+            }
+            if (boxText != null && boxText.Text != hint) boxText.Text = hint;
+        }
+
+        private static void OnHintClicked(Widget widget)
+        {
+            FlightSceneScript scene = FlightSceneScript.Instance;
+            FlightScenePlayer me = scene != null ? scene.LocalPlayer : null;
+            NetworkedActivityScript activity = me != null ? me.NetworkedActivity : null;
+            if (active && activity != null) Pick(activity, me, 1);
+        }
+
+        private static void HideHint()
+        {
+            try
+            {
+                if (box != null) box.Destroy();
+            }
+            catch (Exception)
+            {
+                // it went away with the flight screen
+            }
+            box = null;
+            boxText = null;
         }
 
         public static void Shutdown()
         {
             if (active) Stop("unloading");
-            style = null;
+            HideHint();
         }
 
         // The game's keys that change the view (C by default) do nothing while spectating: they would take the camera off the target.

@@ -39,10 +39,14 @@ namespace SP2ServerMod
         private static bool Prefix(NetworkAircraftScript __instance, string __0, byte[] __1)
         {
             CraftCheckMode mode = SP2ServerModPlugin.CraftCheck.Value;
-            if (mode == CraftCheckMode.Off) return true;
 
             try
             {
+                // The server takes the hash of the bytes when it gets them, and trusts the player's hash when it already had the craft.
+                string received = __1 != null ? CraftDatabase.ComputeHash(__1) : __0;
+                TypedSpawns.CraftSeen(__instance.PlayerId, received);   // tells the type of the vehicle, for the spawns
+                if (mode == CraftCheckMode.Off) return true;
+
                 FlightSceneScript scene = FlightSceneScript.Instance;
                 FlightScenePlayer player = scene != null ? scene.GetPlayer(__instance.PlayerId) : null;
                 NetworkedActivityScript activity = player != null ? player.NetworkedActivity : null;
@@ -57,8 +61,6 @@ namespace SP2ServerMod
                 List<CraftChoice> crafts = CraftList.Read(data, team);
                 if (crafts.Count == 0) return true;   // this team has no fixed craft
 
-                // The server takes the hash of the bytes when it gets them, and trusts the player's hash when it already had the craft.
-                string received = __1 != null ? CraftDatabase.ComputeHash(__1) : __0;
                 string who = player.Name + " (team " + team + ")";
                 if (CraftList.Accepts(crafts, received))
                 {

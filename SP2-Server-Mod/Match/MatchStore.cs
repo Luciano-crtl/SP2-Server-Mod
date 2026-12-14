@@ -84,6 +84,9 @@ namespace SP2ServerMod
                 match.Lives = Math.Max(0, ParseInt((string)root.Attribute("lives"), 0));
                 match.KillLimit = Math.Max(0, ParseInt((string)root.Attribute("killLimit"), 0));
 
+                // The definitions of the spawn types the match uses: one that this computer does not have joins the list.
+                List<SpawnType> carried = SpawnTypes.Read(root.Element("Types"), "Type");
+
                 foreach (XElement teamElement in root.Elements("Team"))
                 {
                     int number = ParseInt((string)teamElement.Attribute("id"), 1);
@@ -99,10 +102,11 @@ namespace SP2ServerMod
                         match.Teams.Add(team);
                     }
                     // The first version wrote ONE craft as attributes of <Team> (craft, craftHash, craftSite): still read, as the first of the list.
-                    // Since then the crafts are <Craft file= hash= site= label=/> children, as many as the host wants.
+                    // Since then the crafts are <Craft type= file= hash= site= label=/> children, as many as the host wants (no type: fighter).
+                    // The type of a craft or a spawn is one of the organizer's spawn types.
                     string legacyFile = CraftProvider.SafeName((string)teamElement.Attribute("craft") ?? "");
                     if (legacyFile.Length > 0)
-                        CraftList.Upsert(team.Crafts, new CraftChoice
+                        team.Add(SpawnTypes.Fallback, new CraftChoice
                         {
                             File = legacyFile,
                             Hash = ((string)teamElement.Attribute("craftHash") ?? "").Trim(),
@@ -111,7 +115,9 @@ namespace SP2ServerMod
                     foreach (XElement craftElement in teamElement.Elements("Craft"))
                     {
                         CraftChoice craft = CraftList.From(craftElement);
-                        if (craft != null) CraftList.Upsert(team.Crafts, craft);
+                        if (craft == null) continue;
+                        Known(craft.TypeId, carried);
+                        team.Add(craft.TypeId, craft);
                     }
                     foreach (XElement spawnElement in teamElement.Elements("Spawn"))
                     {
@@ -123,13 +129,18 @@ namespace SP2ServerMod
                         }
                         Vector3 rotation;
                         if (!TryParseVector((string)spawnElement.Attribute("rotation"), out rotation)) rotation = Vector3.zero;
+                        string type = SpawnTypes.Parse((string)spawnElement.Attribute("type"));
+                        if (type.Length == 0) type = SpawnTypes.Fallback;
+                        Known(type, carried);
                         team.Spawns.Add(new SpawnPoint
                         {
                             Position = position,
                             Rotation = rotation,
                             OnGround = ParseBool((string)spawnElement.Attribute("onGround"), true),
                             Speed = ParseFloat((string)spawnElement.Attribute("speed"), 0f),
-                            Spread = ParseFloat((string)spawnElement.Attribute("spread"), 15f)
+                            Spread = ParseFloat((string)spawnElement.Attribute("spread"), 15f),
+                            TypeId = type,
+                            AboveSea = string.Equals((string)spawnElement.Attribute("alt"), "asl", StringComparison.OrdinalIgnoreCase)
                         });
                     }
                 }
@@ -141,6 +152,19 @@ namespace SP2ServerMod
                 return null;
             }
         }
+
+        // A type named by a match but not in the organizer's list joins it, as the file describes it (or with its id for a name).
+        private static void Known(string type, List<SpawnType> carried)
+        {
+            if (SpawnTypes.Find(type) != null) return;
+            SpawnType definition = null;
+            foreach (SpawnType other in carried)
+                if (other.Id == type) definition = other;
+            if (SpawnTypes.Import(definition ?? new SpawnType { Id = type, Name = type })) TypesImported = true;
+        }
+
+        // Set when loading brought new spawn types in: the list's file is then written again.
+        public static bool TypesImported;
 
         // ---- Writing ---------------------------------------------------------------
 
@@ -155,25 +179,38 @@ namespace SP2ServerMod
             if (match.Lives > 0) root.Add(new XAttribute("lives", match.Lives));
             if (match.KillLimit > 0) root.Add(new XAttribute("killLimit", match.KillLimit));
 
+            // What the types used here are called and look like, so the file still makes sense on another computer.
+            XElement types = new XElement("Types");
+            foreach (string id in match.TypesUsed())
+            {
+                SpawnType type = SpawnTypes.Find(id);
+                if (type != null) types.Add(SpawnTypes.ToXml(type, "Type"));
+            }
+            if (types.HasElements) root.Add(types);
+
             foreach (TeamDefinition team in match.Teams)
             {
                 XElement teamElement = new XElement("Team", new XAttribute("id", team.Number));
-                foreach (CraftChoice craft in team.Crafts)
-                {
-                    XElement craftElement = new XElement("Craft", new XAttribute("file", craft.File));
-                    if (!string.IsNullOrEmpty(craft.Hash)) craftElement.Add(new XAttribute("hash", craft.Hash));
-                    if (!string.IsNullOrEmpty(craft.Site)) craftElement.Add(new XAttribute("site", craft.Site));
-                    if (!string.IsNullOrEmpty(craft.Label)) craftElement.Add(new XAttribute("label", craft.Label));
-                    teamElement.Add(craftElement);
-                }
+                foreach (string type in team.CraftTypes())
+                    foreach (CraftChoice craft in team.CraftsFor(type))
+                    {
+                        XElement craftElement = new XElement("Craft", new XAttribute("file", craft.File), new XAttribute("type", type));
+                        if (!string.IsNullOrEmpty(craft.Hash)) craftElement.Add(new XAttribute("hash", craft.Hash));
+                        if (!string.IsNullOrEmpty(craft.Site)) craftElement.Add(new XAttribute("site", craft.Site));
+                        if (!string.IsNullOrEmpty(craft.Label)) craftElement.Add(new XAttribute("label", craft.Label));
+                        teamElement.Add(craftElement);
+                    }
                 foreach (SpawnPoint spawn in team.Spawns)
                 {
-                    teamElement.Add(new XElement("Spawn",
+                    XElement spawnElement = new XElement("Spawn",
                         new XAttribute("position", Format(spawn.Position, "0.##")),
                         new XAttribute("rotation", Format(spawn.Rotation, "0.#")),
                         new XAttribute("onGround", spawn.OnGround ? "true" : "false"),
                         new XAttribute("speed", spawn.Speed.ToString("0.#", CultureInfo.InvariantCulture)),
-                        new XAttribute("spread", spawn.Spread.ToString("0.#", CultureInfo.InvariantCulture))));
+                        new XAttribute("spread", spawn.Spread.ToString("0.#", CultureInfo.InvariantCulture)));
+                    spawnElement.Add(new XAttribute("type", spawn.TypeId));
+                    if (spawn.AboveSea) spawnElement.Add(new XAttribute("alt", "asl"));
+                    teamElement.Add(spawnElement);
                 }
                 root.Add(teamElement);
             }

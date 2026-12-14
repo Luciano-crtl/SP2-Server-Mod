@@ -1,4 +1,4 @@
-"""Publishes a test package as a GitHub release: creates the tag's release and attaches the zip.
+"""Publishes a package as a GitHub pre-release: creates the tag's release (with the version's section of PATCH_NOTES.md) and attaches the zip.
 
     python tools/publish-release.py            (the version is read from SP2ServerModPlugin.cs)
 
@@ -52,6 +52,15 @@ def call(token, method, url, body=None, content_type="application/json", raw=Fal
         sys.exit("GitHub said " + str(e.code) + " to " + method + " " + url.split("?")[0] + ": " + e.read().decode("utf-8", "replace")[:400])
 
 
+# The section of PATCH_NOTES.md headed "## <version>", without the heading.
+def patch_notes(version):
+    text = open(os.path.join(ROOT, "PATCH_NOTES.md"), encoding="utf-8").read()
+    section = re.search(r"^## " + re.escape(version) + r"\b[^\n]*\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    if not section:
+        sys.exit("PATCH_NOTES.md has no section for " + version)
+    return section.group(1).strip()
+
+
 def main():
     version = re.search(r'public const string Version = "([^"]+)"', open(PLUGIN, encoding="utf-8").read()).group(1)
     tag = "v" + version
@@ -69,16 +78,16 @@ def main():
         sys.exit("the tag " + tag + " is not on the current commit")
     digest = hashlib.sha256(open(package, "rb").read()).hexdigest()
 
-    token = token_from_git()
     notes = (
-        "Test build of the SP2 Server Mod " + version + ".\n\n"
+        "Alpha build of the SP2 Server Mod " + version + ".\n\n"
         "Download `" + os.path.basename(package) + "` and unzip it into the SimplePlanes 2 folder (BepInEx 5.4.23.5 x64 is needed). "
         "`README.txt` inside explains how to make a match; `TEST-PLAN.txt` lists what to test and what to send back.\n\n"
-        "New in this version: a team can have several crafts and every player with the mod picks one.\n\n"
+        + patch_notes(version) + "\n\n"
         "SHA-256 of the zip: `" + digest + "`\n"
     )
+    token = token_from_git()
     release = call(token, "POST", API + "/repos/" + owner + "/" + repo + "/releases", {
-        "tag_name": tag, "target_commitish": "master", "name": "SP2 Server Mod " + version + " (test build)",
+        "tag_name": tag, "target_commitish": "master", "name": "Alpha v" + version,
         "body": notes, "draft": False, "prerelease": True,
     })
     print("release " + release["html_url"])

@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Reflection;
 using System.Xml.Linq;
 using Assets.Scripts.Multiplayer.ActivityFramework;
@@ -133,13 +134,36 @@ namespace SP2ServerMod
         {
             UnregisterAll(manager);
 
+            // The spawn types first: the matches name them.
+            string typesProblem = SpawnTypes.Load(TypesPath);
+            if (typesProblem != null) Notifier.Say(typesProblem);
+            MatchStore.TypesImported = false;
             loaded = MatchStore.LoadAll();
+            if (MatchStore.TypesImported) SaveTypes();
             Statuses.Clear();
             Warnings.Clear();
             Version++;
 
             foreach (MatchDefinition match in loaded)
                 RegisterOne(manager, match);
+        }
+
+        private static string TypesPath
+        {
+            get { return Path.Combine(MatchStore.Folder, SpawnTypes.FileName); }
+        }
+
+        public static void SaveTypes()
+        {
+            try
+            {
+                SpawnTypes.Save(TypesPath);
+            }
+            catch (Exception e)
+            {
+                SP2ServerModPlugin.Log.LogError("Could not save the spawn types: " + e.Message);
+                Notifier.Say("Could not save the spawn types (see the log)");
+            }
         }
 
         private static void RegisterOne(NetworkedActivityManager manager, MatchDefinition match)
@@ -149,7 +173,7 @@ namespace SP2ServerMod
             match.Validate(errors, warnings);
             foreach (TeamDefinition team in match.Teams)
             {
-                foreach (CraftChoice craft in team.Crafts)
+                foreach (CraftChoice craft in team.AllCrafts())
                 {
                     string problem = CraftProvider.Check(craft);
                     if (problem != null) warnings.Add("team " + team.Number + " craft: " + problem);
@@ -242,8 +266,12 @@ namespace SP2ServerMod
             for (int number = 1; number <= (match.Mode == MatchMode.TeamDeathmatch ? 2 : 1); number++)
             {
                 TeamDefinition withCrafts = match.Team(number);
-                if (withCrafts != null) CraftList.Write(data, number, withCrafts.Crafts);
+                if (withCrafts == null) continue;
+                foreach (string type in withCrafts.CraftTypes()) CraftList.Write(data, number, withCrafts.CraftsFor(type), type);
             }
+
+            // The organizer's spawn types: players with the mod show their names and icons.
+            foreach (SpawnType type in SpawnTypes.All) data.Add(SpawnTypes.ToXml(type, "SpawnType"));
 
             foreach (TeamDefinition team in match.Teams)
             {
@@ -252,15 +280,19 @@ namespace SP2ServerMod
                 XElement locations = new XElement("StartLocations", new XAttribute("teamId", team.GameId));
                 foreach (SpawnPoint spawn in team.Spawns)
                 {
-                    Vector3 velocity = spawn.OnGround || spawn.Speed <= 0f
+                    // On the ground too: the game gives the craft this speed before putting it down (a rolling start).
+                    Vector3 velocity = spawn.Speed <= 0f
                         ? Vector3.zero
                         : Quaternion.Euler(spawn.Rotation) * Vector3.forward * spawn.Speed;
-                    locations.Add(new XElement("Location",
+                    XElement location = new XElement("Location",
                         new XAttribute("position", MatchStore.Format(spawn.Position, "0.##")),
                         new XAttribute("rotation", MatchStore.Format(spawn.Rotation, "0.#")),
                         new XAttribute("startOnGround", spawn.OnGround ? "true" : "false"),
                         new XAttribute("initialVelocity", MatchStore.Format(velocity, "0.##")),
-                        new XAttribute("maxDistributionAmount", spawn.Spread.ToString("0.#", CultureInfo.InvariantCulture))));
+                        new XAttribute("maxDistributionAmount", spawn.Spread.ToString("0.#", CultureInfo.InvariantCulture)));
+                    // Ours (the game ignores it): the spawn's type, for TypedSpawns and the markers.
+                    location.Add(new XAttribute(TypedSpawns.Attribute, spawn.TypeId));
+                    locations.Add(location);
                 }
                 data.Add(locations);
             }
